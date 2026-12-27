@@ -25,6 +25,16 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
+      - name: Install integration tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes notmuch
+          python3 -m venv "$RUNNER_TEMP/todoman"
+          "$RUNNER_TEMP/todoman/bin/pip" install 'todoman[repl]==4.7.0'
+      - run: cargo build --locked
+      - run: python3 scripts/check-notmuch.py --binary target/debug/taskmailctl
+      - name: Check Todoman property preservation
+        run: python3 scripts/check-todoman.py --todo "$RUNNER_TEMP/todoman/bin/todo"
       - run: cargo build --locked --release
       - name: Check 10k-message formatter budget
         run: python3 scripts/benchmark.py --binary target/release/taskmailctl

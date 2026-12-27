@@ -6,6 +6,7 @@ mod cache;
 mod config;
 mod display;
 mod email;
+mod notmuch;
 mod vtodo;
 
 #[cfg(test)]
@@ -50,6 +51,15 @@ enum Commands {
         task: String,
         #[arg(long)]
         message_id: Option<String>,
+        /// Remove all of this task's anchors in the selected message's thread.
+        #[arg(long)]
+        thread: bool,
+    },
+    /// Rebuild task/thread annotations outside Mutt's interactive path.
+    Refresh {
+        /// Print the snapshot as JSON for inspection.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -85,12 +95,32 @@ fn run(cli: Cli) -> Result<()> {
             let mut links = task.message_ids.clone();
             links.insert(email::input_message_id(message_id.as_deref())?);
             vtodo::set_links(&task, &links)?;
+            notmuch::refresh(&config)?;
         }
-        Commands::Unlink { task, message_id } => {
+        Commands::Unlink {
+            task,
+            message_id,
+            thread,
+        } => {
             let task = vtodo::resolve(&config, &task)?;
             let mut links = task.message_ids.clone();
-            links.remove(&email::input_message_id(message_id.as_deref())?);
+            let id = email::input_message_id(message_id.as_deref())?;
+            if thread {
+                let ids = vec![id.clone()];
+                let query = notmuch::thread_query(&ids)?;
+                for message in notmuch::messages(&config, &query)? {
+                    links.remove(&message.id);
+                }
+            }
+            links.remove(&id);
             vtodo::set_links(&task, &links)?;
+            notmuch::refresh(&config)?;
+        }
+        Commands::Refresh { json } => {
+            let watched = notmuch::refresh(&config)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&watched)?);
+            }
         }
         Commands::Index { .. } | Commands::Display => unreachable!(),
     }

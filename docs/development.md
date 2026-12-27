@@ -25,7 +25,11 @@ machine, not a cold-filesystem or end-to-end Mutt result.
 ## Documentation and verification gaps
 
 - Real interactive Mutt baseline and end-to-end 10k-Maildir measurements.
-- Round-trip preservation of repeated unknown properties by the user's actual
-  Todoman/CalDAV stack (the configured task directory is unavailable here).
+- CalDAV server round-trip preservation of repeated unknown properties. An
+  isolated Todoman 4.7.0 edit preserves them; the actual server is unavailable.
 - Installation and configuration examples for features as they arrive.
 - Terminal handoff from Todoman's `click-repl` shell escape.
+
+The isolated Todoman edit check passes an explicit priority because Todoman
+4.7.0 with the currently resolved Click dependency attempts to parse the omitted
+priority's empty default as an integer. This is separate from property storage.

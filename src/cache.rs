@@ -1,5 +1,4 @@
 use anyhow::Result;
-#[cfg(test)]
 use rusqlite::params;
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
@@ -14,10 +13,24 @@ pub struct Annotation {
 }
 
 /// Only the explicitly invoked refresh path may create or write this database.
-#[cfg(test)]
 pub fn replace(path: &Path, annotations: &[Annotation]) -> Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+    }
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
     }
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(Duration::from_secs(5))?;

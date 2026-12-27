@@ -34,6 +34,8 @@ taskmail does not contact a CalDAV server itself.
 taskmailctl tasks
 taskmailctl link 42 --message-id '<original@example.org>'
 taskmailctl unlink 42 --message-id '<original@example.org>'
+taskmailctl unlink 42 --thread --message-id '<reply@example.org>'
+taskmailctl refresh
 ```
 
 Without `--message-id`, link/unlink read the Message-ID from an email on stdin.
@@ -59,6 +61,16 @@ rewritten, and directory traversal does not follow nested symlinks.
 The cache and notifications are local; only task associations synchronize through
 CalDAV. Verify unknown-property preservation by your server and Todoman before
 using real tasks.
+
+Run `python3 scripts/check-todoman.py` to verify Todoman edits against disposable
+local tasks, without reading or changing your real task configuration. CalDAV
+server round trips still need testing separately.
+
+`refresh` rebuilds the cache atomically from active tasks and their current
+notmuch threads, including thread merges. Link/unlink also refresh it. If the
+refresh fails after a successful task edit, the task change remains saved;
+fix the error and run `refresh` again. Set `notmuch_config` for a non-default
+notmuch database. Calendar synchronization should be followed by `refresh`.
 
 ## Mutt annotation prototype
 

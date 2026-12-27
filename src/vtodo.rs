@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub const LINK_PROPERTY: &str = "X-TASK-MAIL-MESSAGE-ID";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Task {
     pub path: PathBuf,
     pub uid: String,
