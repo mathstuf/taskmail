@@ -97,7 +97,7 @@ pub fn open(config: &Config, reference: &str) -> Result<()> {
             literal.push(character);
         }
         // Two Mutt parsers consume this: the push command, then the search pattern.
-        let pattern = format!("~i {}", quote(&literal));
+        let pattern = format!("~i {}", quote(&format!("^<?{literal}>?$")));
         let keys = format!("<search>{pattern}<enter>");
         mutt.arg("-e").arg(format!("push {}", quote(&keys)));
     }

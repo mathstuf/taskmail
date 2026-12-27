@@ -2,6 +2,7 @@
 """Check repeated extension-property preservation using an isolated Todoman config."""
 import argparse
 import json
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -76,6 +77,26 @@ def main():
             shown = subprocess.check_output([*command, "task", str(created[0]["id"])], text=True)
             assert "From email" in shown, shown
             print("Task creation/linking and navigation through real Todoman passed.")
+            email = directory / "message.eml"
+            email.write_text(
+                "Message-ID: <created@example.org>\nFrom: other@example.org\n"
+                "Subject: From email\n\nBody\n"
+            )
+            notmuch.write_text(f"#!/usr/bin/env python3\nprint({json.dumps([str(email)])!r})\n")
+            mutt = directory / "mutt"
+            mutt.write_text("#!/bin/sh\nprintf 'TASKMAIL-MUTT-LAUNCHED\\n'\n")
+            mutt.chmod(0o700)
+            with taskmail_config.open("a") as stream:
+                stream.write(f"mutt = {json.dumps(str(mutt))}\n")
+            shell_command = shlex.join([
+                *command, "open", str(created[0]["id"]),
+            ])
+            repl = subprocess.run(
+                [args.todo, "--config", str(config), "repl"],
+                input=f"!{shell_command}\n", capture_output=True, text=True, check=True,
+            )
+            assert "TASKMAIL-MUTT-LAUNCHED" in repl.stdout, (repl.stdout, repl.stderr)
+            print("Todoman REPL shell escape launches the Mutt helper and returns.")
 
 
 if __name__ == "__main__":

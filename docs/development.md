@@ -22,13 +22,20 @@ warm median 60 ms, warm p95 83 ms. This supports starting with direct indexed
 SQLite reads, not a daemon. These are subprocess-only numbers on the development
 machine, not a cold-filesystem or end-to-end Mutt result.
 
+An end-to-end warm-filesystem run on the same machine measured added p95
+latency of 23 ms opening, 155 ms page scrolling, 168 ms limiting, and 9 ms
+displaying a message. Missing/corrupt/locked cache cases stayed below 166 ms.
+These are machine-specific acceptance measurements, not a performance promise
+for arbitrary storage or terminal sizes. CI repeats the budget check.
+
 ## Documentation and verification gaps
 
 - OS-cold-filesystem Mutt measurements (do not drop system caches to obtain
   them). Existing PTY tests use generated files on a warm filesystem.
 - CalDAV server round-trip preservation of repeated unknown properties. An
   isolated Todoman 4.7.0 edit preserves them; the actual server is unavailable.
-- Terminal handoff from Todoman's `click-repl` shell escape.
+- Full desktop notification rendering under the user's notification server
+  (automated tests replace `notify-send`, and cannot observe desktop policy).
 
 Todoman 4.7.0's porcelain priority parser rejects the omitted priority's empty
 default. This is not a Click-version issue. New tasks are therefore created
@@ -43,3 +50,8 @@ Message-ID against shell evaluation; and uses the actual link/unlink macros and
 their `/dev/tty` prompts. The budget is checked against added latency, not total
 Mutt time. A screen lock test originally exceeded 500 ms with a 5 ms SQLite busy
 timeout; read-side lock waits are now disabled entirely.
+
+Navigation is checked through real Mutt with a notification reference and
+message-ID focusing. The Todoman check exercises a REPL shell escape through the
+helper with a replacement Mutt executable; together these cover terminal
+handoff without opening the user's mailbox.

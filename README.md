@@ -8,6 +8,9 @@ commits; see [development notes](docs/development.md) for constraints and gaps.
 
 ## Build
 
+Requires a current stable Rust toolchain on a Unix system, plus Mutt, notmuch, Todoman, and
+`notify-send` (`libnotify`). Todoman needs its `repl` extra for REPL shell escapes.
+
 ```sh
 cargo build --release --locked
 cargo install --path . --locked
@@ -68,7 +71,8 @@ X-TASK-MAIL-MESSAGE-ID:another@example.net
 
 Unknown properties, their duplicates, and unrelated folding are preserved when
 taskmail edits a file. Updates replace the file atomically and check for changes
-before replacement. Do not edit/synchronize the same task concurrently: external
+before replacement. Taskmail edits share a stable advisory lock. Do not
+edit/synchronize the same task concurrently with other programs: external
 programs do not share taskmail's transaction and an optimistic check cannot
 eliminate every race. Multi-VTODO files (including recurrence exceptions sharing
 a file) are rejected rather than edited ambiguously. File symlinks are not
@@ -170,7 +174,7 @@ refresh fails after a successful task edit, the task change remains saved;
 fix the error and run `refresh` again. Set `notmuch_config` for a non-default
 notmuch database. Calendar synchronization should be followed by `refresh`.
 
-## Mutt annotation prototype
+## Mutt annotations
 
 ```muttrc
 unignore message-id:
@@ -187,7 +191,8 @@ compose the two filters explicitly if you already use one.
 Annotations are display-only: they cannot be searched as real message headers.
 Missing, invalid, or locked caches degrade to the original display. The helpers
 never run notmuch or scan task directories. Message-ID must be visible to the
-display filter. The cache refresh command is introduced separately.
+display filter. Reopen the message after linking/unlinking to regenerate its
+virtual headers. Headers show stable task UIDs; use `uid:UID` in CLI commands.
 
 Benchmark a release build using the executable path printed by Cargo:
 

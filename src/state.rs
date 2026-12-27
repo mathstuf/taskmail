@@ -2,6 +2,25 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
+pub fn edit_lock(path: &Path) -> Result<std::fs::File> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if let Some(parent) = path.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path.with_extension("edit.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
 pub fn open(path: &Path) -> Result<Connection> {
     let connection = crate::cache::writer(path)?;
     connection.execute_batch(
@@ -73,5 +92,23 @@ mod tests {
             resolve(&path, "n-typo").unwrap_err().to_string(),
             "unknown notification reference: n-typo"
         );
+    }
+
+    #[test]
+    fn task_edits_use_a_stable_lock_across_atomic_file_replacements() {
+        let dir = crate::test_dir();
+        let path = dir.path().join("state.sqlite3");
+        let lock = edit_lock(&path).unwrap();
+        let second = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path.with_extension("edit.lock"))
+            .unwrap();
+        let error = second.try_lock().unwrap_err();
+        let std::fs::TryLockError::WouldBlock = error else {
+            panic!("unexpected error: {error:?}");
+        };
+        drop(lock);
+        second.try_lock().unwrap();
     }
 }

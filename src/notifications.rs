@@ -128,6 +128,7 @@ pub fn run(config: &Config, dry_run: bool) -> Result<()> {
         !config.sent_query.trim().is_empty(),
         "sent_query must identify indexed sent mail"
     );
+    let _edit_lock = crate::state::edit_lock(&config.state)?;
     let mut connection = crate::state::open(&config.state)?;
     schema(&connection)?;
     // Serialize hook invocations before taking snapshots, not only before sending.
@@ -192,16 +193,7 @@ pub fn run(config: &Config, dry_run: bool) -> Result<()> {
 }
 
 fn clean(text: &str) -> String {
-    text.chars()
-        .take(512)
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect()
+    crate::text::single_line(&text.chars().take(512).collect::<String>())
 }
 
 fn markup(text: &str) -> String {

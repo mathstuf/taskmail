@@ -10,17 +10,21 @@ pub fn filter(cache: Option<&Path>) -> Result<()> {
 }
 
 fn annotate(input: &[u8], cache: Option<&Path>) -> Vec<u8> {
-    let Some(separator) = input
-        .windows(2)
-        .position(|bytes| bytes == b"\n\n")
-        .map(|position| (position, 2))
-        .or_else(|| {
+    let Some(separator) = [
+        input
+            .windows(2)
+            .position(|bytes| bytes == b"\n\n")
+            .map(|position| (position, 2)),
+        {
             input
                 .windows(4)
                 .position(|bytes| bytes == b"\r\n\r\n")
                 .map(|position| (position, 4))
-        })
-    else {
+        },
+    ]
+    .into_iter()
+    .flatten()
+    .min_by_key(|separator| separator.0) else {
         return input.to_vec();
     };
     let headers = String::from_utf8_lossy(&input[..separator.0]);
@@ -50,22 +54,11 @@ fn annotate(input: &[u8], cache: Option<&Path>) -> Vec<u8> {
     let newline = if separator.1 == 4 { "\r\n" } else { "\n" };
     let mut output = input[..separator.0].to_vec();
     for task in tasks {
-        let clean = |text: &str| {
-            text.chars()
-                .map(|character| {
-                    if character.is_control() {
-                        ' '
-                    } else {
-                        character
-                    }
-                })
-                .collect::<String>()
-        };
         output.extend_from_slice(
             format!(
                 "{newline}Taskmail-Task: {} -- {} [{}]",
-                clean(&task.task_uid),
-                clean(&task.summary),
+                crate::text::single_line(&task.task_uid),
+                crate::text::single_line(&task.summary),
                 if task.direct { "direct" } else { "thread" }
             )
             .as_bytes(),
@@ -107,5 +100,26 @@ mod tests {
     fn unavailable_cache_is_a_byte_for_byte_passthrough() {
         let input = b"Message-ID: <a@example.org>\n\nbody\xff";
         assert_eq!(annotate(input, None), input);
+    }
+
+    #[test]
+    fn body_newlines_do_not_override_a_crlf_header_boundary() {
+        let dir = crate::test_dir();
+        let path = dir.path().join("cache.sqlite3");
+        replace(
+            &path,
+            &[Annotation {
+                message_id: "a@example.org".into(),
+                task_uid: "uid".into(),
+                summary: "Task".into(),
+                direct: true,
+            }],
+        )
+        .unwrap();
+        let input = b"Message-ID: <a@example.org>\r\n\r\nbody\n\nmore";
+        assert_eq!(
+            annotate(input, Some(&path)),
+            b"Message-ID: <a@example.org>\r\nTaskmail-Task: uid -- Task [direct]\r\n\r\nbody\n\nmore"
+        );
     }
 }

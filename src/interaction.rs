@@ -50,9 +50,7 @@ pub fn link_target(
             return crate::navigation::resolve(config, &choice).map(|(task, _)| task);
         }
     }
-    let default = summary
-        .unwrap_or(&message.subject)
-        .replace(['\n', '\r', '\t'], " ");
+    let default = crate::text::single_line(summary.unwrap_or(&message.subject));
     let summary = if new {
         default
     } else {
@@ -133,8 +131,8 @@ pub fn unlink_target(
             terminal,
             "{}: {} -- {}",
             index + 1,
-            task.uid,
-            task.summary.replace(['\n', '\r'], " ")
+            crate::text::single_line(&task.uid),
+            crate::text::single_line(&task.summary)
         )?;
     }
     let choice = prompt("Remove link(s) from which task? (empty cancels): ")?;

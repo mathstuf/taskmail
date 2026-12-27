@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import pty
 import select
+import shlex
+import shutil
 import sqlite3
 import statistics
 import struct
@@ -236,6 +238,41 @@ def main():
         finally:
             terminal.close()
             (mail / "cur" / "hostile:2,S").unlink()
+
+        # Open a short reference through the actual CLI and Mutt, checking focus
+        # and terminal handoff while leaving the real notmuch database untouched.
+        target = mail / "cur" / "0:2,S"
+        original_message = target.read_text()
+        target.write_text(original_message.replace("Sat, 26 Dec", "Sun, 27 Dec"))
+        paths = [str(target), str(mail / "cur" / f"{min(10, args.messages - 1)}:2,S")]
+        notmuch.write_text(f"#!/usr/bin/env python3\nprint({json.dumps(paths)!r})\n")
+        navigation_config = directory / "navigation.muttrc"
+        navigation_config.write_text(common + "set pager_format='FOCUS:%i'\n")
+        wrapper = directory / "mutt-wrapper"
+        wrapper.write_text(
+            "#!/bin/sh\nexec " + shlex.join([
+                shutil.which(args.mutt) or args.mutt, "-n", "-F", str(navigation_config), "-R",
+                "-e", 'push "<enter-command>echo NNNNNNNNNNNNNNNNNNNN<enter>"',
+            ]) + ' "$@"\n'
+        )
+        wrapper.chmod(0o700)
+        with config.open("a") as stream:
+            stream.write(f"mutt = {json.dumps(str(wrapper))}\n")
+        slug = subprocess.check_output(
+            [str(binary), "reference", "uid:task-1", "--message-id", "0@example.org"],
+            env=environment, text=True,
+        ).strip()
+        terminal = Terminal([str(binary), "open", slug], environment)
+        try:
+            terminal.until(b"N" * 20)
+            terminal.send("\n")
+            terminal.until(b"FOCUS:<0@example.org>")
+            terminal.send("qq")
+            assert terminal.process.wait(timeout=5) == 0
+        finally:
+            terminal.close()
+            target.write_text(original_message)
+            notmuch.write_text("#!/bin/sh\nprintf '[]\\n'\n")
 
         # Exercise the actual macros and /dev/tty picker, not only their command strings.
         terminal = session(True)

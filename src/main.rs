@@ -12,6 +12,7 @@ mod navigation;
 mod notifications;
 mod notmuch;
 mod state;
+mod text;
 mod vtodo;
 
 #[cfg(test)]
@@ -116,8 +117,8 @@ fn run(cli: Cli) -> Result<()> {
             for task in vtodo::discover(&config.task_dirs)? {
                 println!(
                     "{}\t{}\t{} link(s)\t{}",
-                    task.uid,
-                    task.summary.replace(['\r', '\n', '\t'], " "),
+                    text::single_line(&task.uid),
+                    text::single_line(&task.summary),
                     task.message_ids.len(),
                     if task.active { "active" } else { "inactive" }
                 );
@@ -139,6 +140,7 @@ fn run(cli: Cli) -> Result<()> {
                 summary.as_deref(),
                 &message,
             )?;
+            let _edit_lock = state::edit_lock(&config.state)?;
             let mut links = task.message_ids.clone();
             links.insert(message.id);
             vtodo::set_links(&task, &links)?;
@@ -153,6 +155,7 @@ fn run(cli: Cli) -> Result<()> {
         } => {
             let id = email::input_message_id(message_id.as_deref())?;
             let task = interaction::unlink_target(&config, task.as_deref(), &id, thread)?;
+            let _edit_lock = state::edit_lock(&config.state)?;
             let mut links = task.message_ids.clone();
             if thread {
                 let ids = vec![id.clone()];
@@ -168,6 +171,7 @@ fn run(cli: Cli) -> Result<()> {
             eprintln!("Taskmail: removed task link(s)");
         }
         Commands::Refresh { json } => {
+            let _edit_lock = state::edit_lock(&config.state)?;
             let watched = notmuch::refresh(&config)?;
             notifications::baseline(&config, &watched)?;
             if json {
