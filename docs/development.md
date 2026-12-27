@@ -1,0 +1,25 @@
+# Development
+
+Run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`,
+`cargo fmt --all -- --check`, and
+`zizmor --offline --pedantic --no-ignores --strict-collection .github/workflows`.
+CI enforces these checks. No CI step needs repository write permissions.
+
+## Interactive performance contract
+
+Target at most **200 ms additional latency per interaction** relative to plain
+Mutt, on a 10,000-message Maildir. Measure opening a mailbox, scrolling, filtering,
+and displaying messages, including cold and warm cache cases.
+
+Mutt-facing lookups must not scan calendars, invoke notmuch, or rebuild caches.
+Annotation failures must leave the message usable. Benchmark the subprocess
+cost across a whole screen as well as the lookup itself. A daemon is an option,
+not an assumption that IPC makes per-row process startup free.
+
+## Documentation and verification gaps
+
+- Real interactive Mutt baseline and end-to-end 10k-Maildir measurements.
+- Round-trip preservation of repeated unknown properties by the user's actual
+  Todoman/CalDAV stack (the configured task directory is unavailable here).
+- Installation and configuration examples for features as they arrive.
+- Terminal handoff from Todoman's `click-repl` shell escape.
