@@ -1,0 +1,4 @@
+# Source the same static file from Mutt and reference it as identity_file in taskmail.
+set from = 'Me <me@example.org>'
+alternates '^(me|alias)@example[.]org$'
+# unalternates '^not-me@example[.]org$'

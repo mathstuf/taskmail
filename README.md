@@ -77,7 +77,7 @@ reference selects its triggering thread and searches for the triggering message.
 Mail flags in this view do not propagate to the original folders. Do not edit
 message contents through the view: the files are symlinks to the originals.
 
-References and (later) notification history live under
+References and notification history live under
 `$XDG_STATE_HOME/taskmail/state.sqlite3` (`~/.local/state/taskmail/state.sqlite3`
 by default). Override with `state`. This durable state is separate from the
 rebuildable annotation `cache`; back it up if references must survive disk
@@ -93,6 +93,56 @@ $ todo repl
 
 Mutt occupies the current terminal until you quit it, then returns to the REPL.
 `task` resolves the current Todoman numeric ID rather than trusting an old one.
+
+## Desktop notifications
+
+Set `identity_file` to a **static identity fragment also sourced by Mutt**, and
+`sent_query` to a notmuch query matching your actual sent mail. See
+[`examples/config.toml`](examples/config.toml) and
+[`examples/identities.muttrc`](examples/identities.muttrc).
+
+The fragment supports `set from=...`, `alternates`, `unalternates`, comments,
+quoting, and `-group` labels. Patterns are case-insensitive POSIX extended regular
+expressions, not Python/Rust regexes or extracted literal addresses. Keep
+backslashes in single-quoted patterns. Dynamic `source`, hooks, substitutions,
+and unrelated commands are rejected rather than guessed or executed. The rest
+of your Mutt configuration must not override these identities without updating
+the shared fragment. Non-ASCII locale-specific regex matching is not guaranteed.
+
+```sh
+taskmailctl notify --dry-run
+taskmailctl notify
+```
+
+Chain `taskmailctl notify` into your **existing notmuch `post-new` hook**, after
+any tagging that identifies sent mail. Do not replace the existing hook.
+OfflineIMAP should continue invoking `notmuch new` as it does today. The hook
+needs the desktop user's D-Bus session environment for `notify-send`.
+
+Example desktop notification:
+
+```text
+New task email: Finish deployment
+
+Re: Deployment window
+Ref: n-a14f7c20
+```
+
+Newly watched threads are baselined silently by link, refresh, or the first
+notification check. Subsequent checks use persistent Message-ID sets, not dates
+or unread flags. Completed and cancelled tasks are not watched.
+
+Your own mail never generates alerts. A sent reply from an own address also
+acknowledges its direct/transitive ancestors, but not sibling branches or later
+replies. Drafts do not suppress incoming mail unless your `sent_query`
+incorrectly includes them. This works with late-indexed incoming messages, but
+cannot anticipate sent mail that has not yet been indexed.
+
+Failed deliveries are retried; successful deliveries are acknowledged even if
+another one fails. A crash between desktop delivery and committing state can
+still duplicate an alert: desktop delivery and SQLite cannot be one transaction.
+Concurrent hooks are serialized. Dry runs do not acknowledge mail or commit
+baselines (they may create an empty state database and refresh annotations).
 
 Run `python3 scripts/check-todoman.py` to verify Todoman edits against disposable
 local tasks, without reading or changing your real task configuration. CalDAV

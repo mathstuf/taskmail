@@ -45,6 +45,18 @@ def main():
             "}))\n"
         )
         mutt.chmod(0o700)
+        identity = directory / "identities.muttrc"
+        identity.write_text("set from='me@example.org'\nalternates '^alias@example[.]org$'\n")
+        notification_log = directory / "notifications.jsonl"
+        notification_failure = directory / "fail-notifications"
+        notify = directory / "notify-send"
+        notify.write_text(
+            "#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
+            f"if Path({str(notification_failure)!r}).exists(): sys.exit(1)\n"
+            f"with Path({str(notification_log)!r}).open('a') as stream:\n"
+            "    stream.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        )
+        notify.chmod(0o700)
         config.write_text(
             f"task_dirs = [{json.dumps(str(tasks))}]\n"
             f"cache = {json.dumps(str(directory / 'cache.sqlite3'))}\n"
@@ -52,6 +64,8 @@ def main():
             f"notmuch = {json.dumps(args.notmuch)}\n"
             f"notmuch_config = {json.dumps(str(notmuch_config))}\n"
             f"mutt = {json.dumps(str(mutt))}\n"
+            f"identity_file = {json.dumps(str(identity))}\n"
+            f"notify_send = {json.dumps(str(notify))}\n"
         )
 
         def run(*arguments, input=None):
@@ -59,20 +73,27 @@ def main():
                 [binary, "--config", str(config), *arguments], input=input, text=True
             )
 
-        for index, (mid, parent) in enumerate([
-            ("root@example.org", None),
-            ("reply@example.org", "root@example.org"),
-            ("unrelated@example.org", None),
-        ]):
+        def add(mid, parent=None, sender="other@example.org"):
+            index = len(list((mail / "new").iterdir()))
             (mail / "new" / str(index)).write_text(
-                f"From: Other <other@example.org>\nTo: me@example.org\n"
-                f"Date: Sat, 26 Dec 2026 12:0{index}:00 +0000\n"
+                f"From: Sender <{sender}>\nTo: me@example.org\n"
+                f"Date: Sat, 26 Dec 2026 12:{index:02}:00 +0000\n"
                 f"Message-ID: <{mid}>\nSubject: Update {index}\n"
                 + (f"In-Reply-To: <{parent}>\nReferences: <{parent}>\n" if parent else "")
                 + "\nBody\n"
             )
-        subprocess.run([args.notmuch, "--config", str(notmuch_config), "new"], check=True,
-                       stdout=subprocess.DEVNULL)
+        def notmuch(*arguments):
+            subprocess.run([args.notmuch, "--config", str(notmuch_config), *arguments],
+                           check=True, stdout=subprocess.DEVNULL)
+
+        def notifications():
+            return [json.loads(line) for line in notification_log.read_text().splitlines()] \
+                if notification_log.exists() else []
+
+        add("root@example.org")
+        add("reply@example.org", "root@example.org")
+        add("unrelated@example.org")
+        notmuch("new")
         snapshot = json.loads(run("refresh", "--json"))
         assert len(snapshot) == 1, snapshot
         assert {m["id"] for m in snapshot[0]["messages"]} == {
@@ -90,11 +111,51 @@ def main():
         opened = json.loads(mutt_log.read_text())
         assert len(opened["messages"]) == 2, opened
         assert any("reply@example" in argument for argument in opened["arguments"]), opened
+        run("notify")
+        assert notifications() == [], notifications()
+        add("fresh@example.org", "reply@example.org")
+        notmuch("new")
+        assert "Would notify:" in run("notify", "--dry-run")
+        assert notifications() == []
+        run("notify")
+        assert len(notifications()) == 1, notifications()
+        assert notifications()[0][-2] == "New task email: Deploy"
+        assert "Ref: n-" in notifications()[0][-1]
+        run("notify")
+        assert len(notifications()) == 1
+
+        add("answered@example.org", "fresh@example.org")
+        add("mine@example.org", "answered@example.org", "alias@example.org")
+        add("sibling@example.org", "root@example.org")
+        notmuch("new")
+        notmuch("tag", "+sent", "--", "id:mine@example.org")
+        run("notify")
+        assert len(notifications()) == 2, notifications()
+
+        add("retry@example.org", "mine@example.org")
+        notmuch("new")
+        notification_failure.touch()
+        failed = subprocess.run(
+            [binary, "--config", str(config), "notify"], capture_output=True, text=True
+        )
+        assert failed.returncode == 1 and "will retry" in failed.stderr, failed
+        notification_failure.unlink()
+        run("notify")
+        assert len(notifications()) == 3
+
+        add("early-sent@example.org", "late-incoming@example.org", "me@example.org")
+        notmuch("new")
+        notmuch("tag", "+sent", "--", "id:early-sent@example.org")
+        run("notify")
+        add("late-incoming@example.org", "root@example.org")
+        notmuch("new")
+        run("notify")
+        assert len(notifications()) == 3, notifications()
         run("link", "uid:task-1", "--message-id", "reply@example.org")
         run("unlink", "uid:task-1", "--thread", "--message-id", "reply@example.org")
         assert "X-TASK-MAIL-MESSAGE-ID" not in task.read_text()
         assert not run("index", "root@example.org").startswith("[T] ")
-        print("Real notmuch thread resolution, cache refresh, and thread unlink passed.")
+        print("Real notmuch linking, navigation, notifications, suppression, and retry passed.")
 
 
 if __name__ == "__main__":

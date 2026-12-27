@@ -6,7 +6,9 @@ mod cache;
 mod config;
 mod display;
 mod email;
+mod identity;
 mod navigation;
+mod notifications;
 mod notmuch;
 mod state;
 mod vtodo;
@@ -77,6 +79,12 @@ enum Commands {
         #[arg(long)]
         message_id: Option<String>,
     },
+    /// Refresh and notify about new, unanswered messages on watched threads.
+    Notify {
+        /// Preview without acknowledging notifications or updating baselines.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -111,7 +119,8 @@ fn run(cli: Cli) -> Result<()> {
             let mut links = task.message_ids.clone();
             links.insert(email::input_message_id(message_id.as_deref())?);
             vtodo::set_links(&task, &links)?;
-            notmuch::refresh(&config)?;
+            let watched = notmuch::refresh(&config)?;
+            notifications::baseline(&config, &watched)?;
         }
         Commands::Unlink {
             task,
@@ -130,10 +139,12 @@ fn run(cli: Cli) -> Result<()> {
             }
             links.remove(&id);
             vtodo::set_links(&task, &links)?;
-            notmuch::refresh(&config)?;
+            let watched = notmuch::refresh(&config)?;
+            notifications::baseline(&config, &watched)?;
         }
         Commands::Refresh { json } => {
             let watched = notmuch::refresh(&config)?;
+            notifications::baseline(&config, &watched)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&watched)?);
             }
@@ -146,6 +157,7 @@ fn run(cli: Cli) -> Result<()> {
             let connection = state::open(&config.state)?;
             println!("{}", state::reference(&connection, &task.uid, &id)?);
         }
+        Commands::Notify { dry_run } => notifications::run(&config, dry_run)?,
         Commands::Index { .. } | Commands::Display => unreachable!(),
     }
     Ok(())

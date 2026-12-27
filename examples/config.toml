@@ -1,0 +1,10 @@
+task_dirs = ["/home/me/.local/share/calendars/tasks"]
+identity_file = "/home/me/.config/mutt/identities.muttrc"
+# Must match actual indexed sent mail; From alone does not prove a message was sent.
+sent_query = "folder:Sent"
+
+# Optional overrides:
+# todo_config = "/home/me/.config/todoman/config.py"
+# notmuch_config = "/home/me/.config/notmuch/default/config"
+# cache = "/home/me/.cache/taskmail/cache.sqlite3"
+# state = "/home/me/.local/state/taskmail/state.sqlite3"
