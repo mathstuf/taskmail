@@ -6,7 +6,9 @@ mod cache;
 mod config;
 mod display;
 mod email;
+mod navigation;
 mod notmuch;
+mod state;
 mod vtodo;
 
 #[cfg(test)]
@@ -60,6 +62,20 @@ enum Commands {
         /// Print the snapshot as JSON for inspection.
         #[arg(long)]
         json: bool,
+    },
+    /// Open linked threads in Mutt, or a notification's triggering thread.
+    Open { reference: String },
+    /// Show a task in Todoman (or edit it), resolving stable notification references.
+    Task {
+        reference: String,
+        #[arg(long)]
+        edit: bool,
+    },
+    /// Allocate a persistent short reference for a task and message.
+    Reference {
+        task: String,
+        #[arg(long)]
+        message_id: Option<String>,
     },
 }
 
@@ -121,6 +137,14 @@ fn run(cli: Cli) -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&watched)?);
             }
+        }
+        Commands::Open { reference } => navigation::open(&config, &reference)?,
+        Commands::Task { reference, edit } => navigation::task(&config, &reference, edit)?,
+        Commands::Reference { task, message_id } => {
+            let (task, _) = navigation::resolve(&config, &task)?;
+            let id = email::input_message_id(message_id.as_deref())?;
+            let connection = state::open(&config.state)?;
+            println!("{}", state::reference(&connection, &task.uid, &id)?);
         }
         Commands::Index { .. } | Commands::Display => unreachable!(),
     }

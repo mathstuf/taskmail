@@ -34,11 +34,24 @@ def main():
             "END:VTODO\nEND:VCALENDAR\n"
         )
         config = directory / "config.toml"
+        mutt_log = directory / "mutt.json"
+        mutt = directory / "mutt"
+        mutt.write_text(
+            "#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
+            "view = Path(sys.argv[sys.argv.index('-f') + 1])\n"
+            f"Path({str(mutt_log)!r}).write_text(json.dumps({{"
+            "'arguments': sys.argv[1:], "
+            "'messages': [p.read_text() for p in (view / 'cur').iterdir()]"
+            "}))\n"
+        )
+        mutt.chmod(0o700)
         config.write_text(
             f"task_dirs = [{json.dumps(str(tasks))}]\n"
             f"cache = {json.dumps(str(directory / 'cache.sqlite3'))}\n"
+            f"state = {json.dumps(str(directory / 'state.sqlite3'))}\n"
             f"notmuch = {json.dumps(args.notmuch)}\n"
             f"notmuch_config = {json.dumps(str(notmuch_config))}\n"
+            f"mutt = {json.dumps(str(mutt))}\n"
         )
 
         def run(*arguments, input=None):
@@ -70,6 +83,13 @@ def main():
         assert "Taskmail-Task: task-1 -- Deploy [thread]" in run(
             "display", input="Message-ID: <reply@example.org>\n\nBody\n"
         )
+        slug = run("reference", "uid:task-1", "--message-id", "reply@example.org").strip()
+        assert slug.startswith("n-"), slug
+        assert run("reference", "uid:task-1", "--message-id", "reply@example.org").strip() == slug
+        run("open", slug)
+        opened = json.loads(mutt_log.read_text())
+        assert len(opened["messages"]) == 2, opened
+        assert any("reply@example" in argument for argument in opened["arguments"]), opened
         run("link", "uid:task-1", "--message-id", "reply@example.org")
         run("unlink", "uid:task-1", "--thread", "--message-id", "reply@example.org")
         assert "X-TASK-MAIL-MESSAGE-ID" not in task.read_text()

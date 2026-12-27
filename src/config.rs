@@ -8,6 +8,7 @@ pub struct Config {
     /// Directories containing locally synchronized VTODO .ics files.
     pub task_dirs: Vec<PathBuf>,
     pub cache: PathBuf,
+    pub state: PathBuf,
     pub notmuch: PathBuf,
     pub notmuch_config: Option<PathBuf>,
     pub mutt: PathBuf,
@@ -32,6 +33,7 @@ impl Default for Config {
         Self {
             task_dirs: Vec::new(),
             cache: xdg("XDG_CACHE_HOME", ".cache").join("taskmail/cache.sqlite3"),
+            state: xdg("XDG_STATE_HOME", ".local/state").join("taskmail/state.sqlite3"),
             notmuch: "notmuch".into(),
             notmuch_config: None,
             mutt: "mutt".into(),
@@ -61,8 +63,11 @@ impl Config {
             }
             Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
         };
-        if !config.cache.is_absolute() || config.task_dirs.iter().any(|path| !path.is_absolute()) {
-            bail!("cache and task_dirs must use absolute paths (no ~ expansion)");
+        if !config.cache.is_absolute()
+            || !config.state.is_absolute()
+            || config.task_dirs.iter().any(|path| !path.is_absolute())
+        {
+            bail!("cache, state, and task_dirs must use absolute paths (no ~ expansion)");
         }
         Ok(config)
     }

@@ -62,6 +62,38 @@ The cache and notifications are local; only task associations synchronize throug
 CalDAV. Verify unknown-property preservation by your server and Todoman before
 using real tasks.
 
+## Navigation and short references
+
+```sh
+taskmailctl open 42
+taskmailctl reference 42 --message-id '<reply@example.org>'  # e.g. n-a14f7c20
+taskmailctl open n-a14f7c20
+taskmailctl task n-a14f7c20
+taskmailctl task n-a14f7c20 --edit
+```
+
+`open` builds a disposable symlink Maildir for the complete thread(s). A short
+reference selects its triggering thread and searches for the triggering message.
+Mail flags in this view do not propagate to the original folders. Do not edit
+message contents through the view: the files are symlinks to the originals.
+
+References and (later) notification history live under
+`$XDG_STATE_HOME/taskmail/state.sqlite3` (`~/.local/state/taskmail/state.sqlite3`
+by default). Override with `state`. This durable state is separate from the
+rebuildable annotation `cache`; back it up if references must survive disk
+cleanup. References are never reassigned or expired within that state database.
+
+Todoman's `repl` extra enables shell escapes:
+
+```text
+$ todo repl
+> !taskmailctl open 42
+> !taskmailctl open n-a14f7c20
+```
+
+Mutt occupies the current terminal until you quit it, then returns to the REPL.
+`task` resolves the current Todoman numeric ID rather than trusting an old one.
+
 Run `python3 scripts/check-todoman.py` to verify Todoman edits against disposable
 local tasks, without reading or changing your real task configuration. CalDAV
 server round trips still need testing separately.

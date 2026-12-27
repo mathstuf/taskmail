@@ -13,7 +13,7 @@ pub struct Annotation {
 }
 
 /// Only the explicitly invoked refresh path may create or write this database.
-pub fn replace(path: &Path, annotations: &[Annotation]) -> Result<()> {
+pub fn writer(path: &Path) -> Result<Connection> {
     if let Some(parent) = path.parent() {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
@@ -32,9 +32,14 @@ pub fn replace(path: &Path, annotations: &[Annotation]) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error.into()),
     }
-    let mut connection = Connection::open(path)?;
+    let connection = Connection::open(path)?;
     connection.busy_timeout(Duration::from_secs(5))?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
+    Ok(connection)
+}
+
+pub fn replace(path: &Path, annotations: &[Annotation]) -> Result<()> {
+    let mut connection = writer(path)?;
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS annotation (
             message_id TEXT NOT NULL,
