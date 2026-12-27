@@ -7,6 +7,7 @@ mod config;
 mod display;
 mod email;
 mod identity;
+mod interaction;
 mod navigation;
 mod notifications;
 mod notmuch;
@@ -46,13 +47,21 @@ enum Commands {
     Tasks,
     /// Link an exact Message-ID to a Todoman task ID or uid:UID.
     Link {
-        task: String,
+        task: Option<String>,
         #[arg(long)]
         message_id: Option<String>,
+        /// Create a task using the email subject (or --summary).
+        #[arg(long, conflicts_with = "task")]
+        new: bool,
+        /// Todoman list for a newly created task.
+        #[arg(long)]
+        list: Option<String>,
+        #[arg(long)]
+        summary: Option<String>,
     },
     /// Remove an exact message link (other anchors may still watch its thread).
     Unlink {
-        task: String,
+        task: Option<String>,
         #[arg(long)]
         message_id: Option<String>,
         /// Remove all of this task's anchors in the selected message's thread.
@@ -114,22 +123,37 @@ fn run(cli: Cli) -> Result<()> {
                 );
             }
         }
-        Commands::Link { task, message_id } => {
-            let task = vtodo::resolve(&config, &task)?;
+        Commands::Link {
+            task,
+            message_id,
+            new,
+            list,
+            summary,
+        } => {
+            let message = email::input_message(message_id.as_deref())?;
+            let task = interaction::link_target(
+                &config,
+                task.as_deref(),
+                new,
+                list.as_deref(),
+                summary.as_deref(),
+                &message,
+            )?;
             let mut links = task.message_ids.clone();
-            links.insert(email::input_message_id(message_id.as_deref())?);
+            links.insert(message.id);
             vtodo::set_links(&task, &links)?;
             let watched = notmuch::refresh(&config)?;
             notifications::baseline(&config, &watched)?;
+            eprintln!("Taskmail: linked email to task");
         }
         Commands::Unlink {
             task,
             message_id,
             thread,
         } => {
-            let task = vtodo::resolve(&config, &task)?;
-            let mut links = task.message_ids.clone();
             let id = email::input_message_id(message_id.as_deref())?;
+            let task = interaction::unlink_target(&config, task.as_deref(), &id, thread)?;
+            let mut links = task.message_ids.clone();
             if thread {
                 let ids = vec![id.clone()];
                 let query = notmuch::thread_query(&ids)?;
@@ -141,6 +165,7 @@ fn run(cli: Cli) -> Result<()> {
             vtodo::set_links(&task, &links)?;
             let watched = notmuch::refresh(&config)?;
             notifications::baseline(&config, &watched)?;
+            eprintln!("Taskmail: removed task link(s)");
         }
         Commands::Refresh { json } => {
             let watched = notmuch::refresh(&config)?;

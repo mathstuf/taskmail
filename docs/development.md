@@ -24,12 +24,22 @@ machine, not a cold-filesystem or end-to-end Mutt result.
 
 ## Documentation and verification gaps
 
-- Real interactive Mutt baseline and end-to-end 10k-Maildir measurements.
+- OS-cold-filesystem Mutt measurements (do not drop system caches to obtain
+  them). Existing PTY tests use generated files on a warm filesystem.
 - CalDAV server round-trip preservation of repeated unknown properties. An
   isolated Todoman 4.7.0 edit preserves them; the actual server is unavailable.
-- Installation and configuration examples for features as they arrive.
 - Terminal handoff from Todoman's `click-repl` shell escape.
 
-The isolated Todoman edit check passes an explicit priority because Todoman
-4.7.0 with the currently resolved Click dependency attempts to parse the omitted
-priority's empty default as an integer. This is separate from property storage.
+Todoman 4.7.0's porcelain priority parser rejects the omitted priority's empty
+default. This is not a Click-version issue. New tasks are therefore created
+through normal `todo new`, preserving configured defaults, and identified by
+the new VTODO UID in the configured directories. Multiple concurrent creations
+are rejected as ambiguous rather than guessing.
+
+`scripts/check-mutt.py` drives real Mutt on a generated 10k-message Maildir in a
+54x120 pseudo-terminal. It compares plain/annotated opening, page scrolling,
+limiting, and display; checks missing/corrupt/locked caches; tests a hostile
+Message-ID against shell evaluation; and uses the actual link/unlink macros and
+their `/dev/tty` prompts. The budget is checked against added latency, not total
+Mutt time. A screen lock test originally exceeded 500 ms with a 5 ms SQLite busy
+timeout; read-side lock waits are now disabled entirely.

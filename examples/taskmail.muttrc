@@ -1,0 +1,12 @@
+# Optional bindings; choose keys that do not conflict with your configuration.
+# Single quotes defer variable expansion until the macro's commands execute.
+# Restore pipe options even when the external helper reports an error.
+macro index,pager ,ta '<enter-command>set my_taskmail_decode=$pipe_decode my_taskmail_split=$pipe_split<enter><enter-command>unset pipe_decode pipe_split<enter><pipe-message>taskmailctl link<enter><enter-command>set pipe_decode=$my_taskmail_decode pipe_split=$my_taskmail_split<enter>' "link email to a task"
+macro index,pager ,tn '<enter-command>set my_taskmail_decode=$pipe_decode my_taskmail_split=$pipe_split<enter><enter-command>unset pipe_decode pipe_split<enter><pipe-message>taskmailctl link --new<enter><enter-command>set pipe_decode=$my_taskmail_decode pipe_split=$my_taskmail_split<enter>' "create task from email"
+macro index,pager ,td '<enter-command>set my_taskmail_decode=$pipe_decode my_taskmail_split=$pipe_split<enter><enter-command>unset pipe_decode pipe_split<enter><pipe-message>taskmailctl unlink<enter><enter-command>set pipe_decode=$my_taskmail_decode pipe_split=$my_taskmail_split<enter>' "unlink this message from a task"
+macro index,pager ,tD '<enter-command>set my_taskmail_decode=$pipe_decode my_taskmail_split=$pipe_split<enter><enter-command>unset pipe_decode pipe_split<enter><pipe-message>taskmailctl unlink --thread<enter><enter-command>set pipe_decode=$my_taskmail_decode pipe_split=$my_taskmail_split<enter>' "unlink this thread from a task"
+
+# Merge these settings with your existing display/index filters.
+unignore message-id:
+set display_filter = "taskmailctl display"
+set index_format = "taskmailctl index '%i'|"

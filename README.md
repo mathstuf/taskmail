@@ -39,6 +39,22 @@ taskmailctl refresh
 ```
 
 Without `--message-id`, link/unlink read the Message-ID from an email on stdin.
+Without a task reference, they prompt on `/dev/tty`, keeping the email pipe
+separate from interactive input. Linking offers existing Todoman IDs or a new
+task; unlinking lists only associated tasks.
+
+```sh
+taskmailctl link --new --list tasks < message.eml
+taskmailctl link --new --summary 'Follow up on deployment' < message.eml
+```
+
+New task creation goes through Todoman and respects its configured defaults.
+If creation succeeds but linking fails, the new task is retained, not deleted.
+
+[`examples/taskmail.muttrc`](examples/taskmail.muttrc) provides `,ta` (link),
+`,tn` (new task), `,td` (unlink message), and `,tD` (unlink thread). It saves and
+restores Mutt's pipe options to pass raw email. Copy/adapt it deliberately;
+taskmail never installs bindings into your configuration automatically.
 
 Task references accept a Todoman numeric ID or `uid:the-vtodo-uid`. Set
 `todo_config` if Todoman needs a non-default configuration file.
@@ -177,7 +193,12 @@ Benchmark a release build using the executable path printed by Cargo:
 
 ```sh
 python3 scripts/benchmark.py --binary /path/to/taskmailctl
+python3 scripts/check-mutt.py --binary /path/to/taskmailctl
 ```
 
 This checks a 50-row redraw against a cache containing 10,000 messages. It
 includes process startup but is **not** an end-to-end interactive Mutt test.
+`check-mutt.py` additionally exercises a real Mutt pseudo-terminal on a generated
+10,000-message Maildir and enforces the 200 ms additional-latency budget against
+a baseline. It covers failed caches and real link/unlink bindings. Both use
+project-local scratch files; neither opens your actual mail or task folders.

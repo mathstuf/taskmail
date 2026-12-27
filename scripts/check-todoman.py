@@ -10,6 +10,7 @@ import tempfile
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--todo", default="todo")
+    parser.add_argument("--binary", type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1] / "tmp"
     root.mkdir(exist_ok=True)
@@ -50,6 +51,31 @@ def main():
             "X-TASK-MAIL-MESSAGE-ID:second@example.org",
         ], properties
         print("Todoman edit preserves both repeated X-TASK-MAIL-MESSAGE-ID properties.")
+        if args.binary:
+            notmuch = directory / "notmuch"
+            notmuch.write_text("#!/bin/sh\nprintf '[]\\n'\n")
+            notmuch.chmod(0o700)
+            taskmail_config = directory / "taskmail.toml"
+            taskmail_config.write_text(
+                f"task_dirs = [{json.dumps(str(tasks))}]\n"
+                f"cache = {json.dumps(str(directory / 'annotations.sqlite3'))}\n"
+                f"state = {json.dumps(str(directory / 'state.sqlite3'))}\n"
+                f"todo = {json.dumps(args.todo)}\n"
+                f"todo_config = {json.dumps(str(config))}\n"
+                f"notmuch = {json.dumps(str(notmuch))}\n"
+            )
+            command = [str(args.binary.resolve()), "--config", str(taskmail_config)]
+            subprocess.run([
+                *command, "link", "--new", "--list", "tasks", "--summary", "From email",
+                "--message-id", "created@example.org",
+            ], check=True)
+            created = [item for item in json.loads(todo("list")) if item["summary"] == "From email"]
+            assert len(created) == 1, created
+            path = Path(todo("path", str(created[0]["id"])).strip())
+            assert "X-TASK-MAIL-MESSAGE-ID:created@example.org" in path.read_text()
+            shown = subprocess.check_output([*command, "task", str(created[0]["id"])], text=True)
+            assert "From email" in shown, shown
+            print("Task creation/linking and navigation through real Todoman passed.")
 
 
 if __name__ == "__main__":

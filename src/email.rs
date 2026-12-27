@@ -73,12 +73,21 @@ pub fn parse_message(input: &[u8]) -> Result<Message> {
 }
 
 pub fn input_message_id(value: Option<&str>) -> Result<String> {
+    Ok(input_message(value)?.id)
+}
+
+pub fn input_message(value: Option<&str>) -> Result<Message> {
     if let Some(value) = value {
-        return message_id(value);
+        return Ok(Message {
+            id: message_id(value)?,
+            subject: "(no subject)".into(),
+            from: Vec::new(),
+            references: BTreeSet::new(),
+        });
     }
     let mut input = Vec::new();
     std::io::stdin().read_to_end(&mut input)?;
-    header_id(&input)
+    parse_message(&input)
 }
 
 fn header_id(input: &[u8]) -> Result<String> {

@@ -76,7 +76,7 @@ pub fn lookup(path: &Path, message_id: &str) -> Result<Vec<Annotation>> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     // UI helpers must not wait behind a refresh or another process holding a lock.
-    connection.busy_timeout(Duration::from_millis(5))?;
+    connection.busy_timeout(Duration::ZERO)?;
     let mut statement = connection.prepare(
         "SELECT task_uid, summary, direct FROM annotation
          WHERE message_id=?1 ORDER BY task_uid",

@@ -28,16 +28,18 @@ jobs:
       - name: Install integration tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes notmuch
+          sudo apt-get install --yes notmuch mutt
           python3 -m venv "$RUNNER_TEMP/todoman"
           "$RUNNER_TEMP/todoman/bin/pip" install 'todoman[repl]==4.7.0'
       - run: cargo build --locked
       - run: python3 scripts/check-notmuch.py --binary target/debug/taskmailctl
       - name: Check Todoman property preservation
-        run: python3 scripts/check-todoman.py --todo "$RUNNER_TEMP/todoman/bin/todo"
+        run: python3 scripts/check-todoman.py --todo "$RUNNER_TEMP/todoman/bin/todo" --binary target/debug/taskmailctl
       - run: cargo build --locked --release
       - name: Check 10k-message formatter budget
         run: python3 scripts/benchmark.py --binary target/release/taskmailctl
+      - name: Check real Mutt interactions and bindings
+        run: python3 scripts/check-mutt.py --binary target/release/taskmailctl
   workflows:
     name: Workflow security
     runs-on: ubuntu-latest
