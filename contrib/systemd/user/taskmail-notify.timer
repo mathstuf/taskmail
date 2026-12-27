@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodically check task email as a fallback for synchronization hooks
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=15s
+Unit=taskmail-notify.service
+
+[Install]
+WantedBy=graphical-session.target

@@ -5,6 +5,12 @@ Run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`,
 `zizmor --offline --pedantic --no-ignores --strict-collection .github/workflows`.
 CI enforces these checks. No CI step needs repository write permissions.
 
+`python3 scripts/check-systemd.py` checks deployment unit contracts and invokes
+`systemd-analyze verify` offline against an isolated user-unit search path. It
+does not contact the running user manager, install units, or send notifications.
+CI runs it too. Live user-manager activation and desktop-session lifecycle
+behavior remain deployment checks.
+
 ## Interactive performance contract
 
 Target at most **200 ms additional latency per interaction** relative to plain

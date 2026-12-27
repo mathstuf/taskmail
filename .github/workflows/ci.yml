@@ -40,6 +40,8 @@ jobs:
         run: python3 scripts/benchmark.py --binary target/release/taskmailctl
       - name: Check real Mutt interactions and bindings
         run: python3 scripts/check-mutt.py --binary target/release/taskmailctl
+      - name: Verify systemd user deployment units
+        run: python3 scripts/check-systemd.py
   workflows:
     name: Workflow security
     runs-on: ubuntu-latest

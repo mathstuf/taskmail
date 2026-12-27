@@ -139,6 +139,10 @@ any tagging that identifies sent mail. Do not replace the existing hook.
 OfflineIMAP should continue invoking `notmuch new` as it does today. The hook
 needs the desktop user's D-Bus session environment for `notify-send`.
 
+Optional [systemd user units](docs/systemd.md) provide hook-triggered notification
+and refresh services plus a desktop-session fallback timer. Installation,
+environment overrides, and start-coalescing caveats are documented there.
+
 Example desktop notification:
 
 ```text
