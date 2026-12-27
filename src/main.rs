@@ -2,7 +2,9 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+mod cache;
 mod config;
+mod display;
 
 #[cfg(test)]
 fn test_dir() -> tempfile::TempDir {
@@ -25,12 +27,33 @@ struct Cli {
 enum Commands {
     /// Validate and print the effective configuration.
     Config,
+    /// Cache-only Mutt index formatter; always falls back to the original format.
+    Index {
+        message_id: String,
+        #[arg(long, default_value = "%4C %Z %{%b %d} %-15.15L (%4c) %s")]
+        format: String,
+    },
+    /// Annotate a displayed message from stdin without altering stored email.
+    Display,
 }
 
 fn run(cli: Cli) -> Result<()> {
+    if let Commands::Index { message_id, format } = &cli.command {
+        let linked = config::Config::load(cli.config.as_deref())
+            .ok()
+            .and_then(|config| cache::lookup(&config.cache, message_id).ok())
+            .is_some_and(|tasks| !tasks.is_empty());
+        print!("{}{format}%", if linked { "[T] " } else { "" });
+        return Ok(());
+    }
+    if let Commands::Display = cli.command {
+        let config = config::Config::load(cli.config.as_deref()).ok();
+        return display::filter(config.as_ref().map(|config| config.cache.as_path()));
+    }
     let config = config::Config::load(cli.config.as_deref())?;
     match cli.command {
         Commands::Config => println!("{}", toml::to_string_pretty(&config)?),
+        Commands::Index { .. } | Commands::Display => unreachable!(),
     }
     Ok(())
 }

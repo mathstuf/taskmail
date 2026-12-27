@@ -16,6 +16,12 @@ Annotation failures must leave the message usable. Benchmark the subprocess
 cost across a whole screen as well as the lookup itself. A daemon is an option,
 not an assumption that IPC makes per-row process startup free.
 
+The first release-build measurement (2026-12-26) used 10,000 cached message
+associations and 50 new formatter processes per screen: first screen 71 ms,
+warm median 60 ms, warm p95 83 ms. This supports starting with direct indexed
+SQLite reads, not a daemon. These are subprocess-only numbers on the development
+machine, not a cold-filesystem or end-to-end Mutt result.
+
 ## Documentation and verification gaps
 
 - Real interactive Mutt baseline and end-to-end 10k-Maildir measurements.

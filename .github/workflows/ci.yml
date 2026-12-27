@@ -25,6 +25,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
+      - run: cargo build --locked --release
+      - name: Check 10k-message formatter budget
+        run: python3 scripts/benchmark.py --binary target/release/taskmailctl
   workflows:
     name: Workflow security
     runs-on: ubuntu-latest
