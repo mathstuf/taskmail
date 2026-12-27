@@ -5,6 +5,8 @@ use std::path::PathBuf;
 mod cache;
 mod config;
 mod display;
+mod email;
+mod vtodo;
 
 #[cfg(test)]
 fn test_dir() -> tempfile::TempDir {
@@ -35,6 +37,20 @@ enum Commands {
     },
     /// Annotate a displayed message from stdin without altering stored email.
     Display,
+    /// List tasks and their persistent UIDs from the configured directories.
+    Tasks,
+    /// Link an exact Message-ID to a Todoman task ID or uid:UID.
+    Link {
+        task: String,
+        #[arg(long)]
+        message_id: Option<String>,
+    },
+    /// Remove an exact message link (other anchors may still watch its thread).
+    Unlink {
+        task: String,
+        #[arg(long)]
+        message_id: Option<String>,
+    },
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -53,6 +69,29 @@ fn run(cli: Cli) -> Result<()> {
     let config = config::Config::load(cli.config.as_deref())?;
     match cli.command {
         Commands::Config => println!("{}", toml::to_string_pretty(&config)?),
+        Commands::Tasks => {
+            for task in vtodo::discover(&config.task_dirs)? {
+                println!(
+                    "{}\t{}\t{} link(s)\t{}",
+                    task.uid,
+                    task.summary.replace(['\r', '\n', '\t'], " "),
+                    task.message_ids.len(),
+                    if task.active { "active" } else { "inactive" }
+                );
+            }
+        }
+        Commands::Link { task, message_id } => {
+            let task = vtodo::resolve(&config, &task)?;
+            let mut links = task.message_ids.clone();
+            links.insert(email::input_message_id(message_id.as_deref())?);
+            vtodo::set_links(&task, &links)?;
+        }
+        Commands::Unlink { task, message_id } => {
+            let task = vtodo::resolve(&config, &task)?;
+            let mut links = task.message_ids.clone();
+            links.remove(&email::input_message_id(message_id.as_deref())?);
+            vtodo::set_links(&task, &links)?;
+        }
         Commands::Index { .. } | Commands::Display => unreachable!(),
     }
     Ok(())

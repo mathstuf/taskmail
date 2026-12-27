@@ -28,6 +28,38 @@ sent_query = "tag:sent"
 Task directories contain local `.ics` files, normally synchronized by vdirsyncer.
 taskmail does not contact a CalDAV server itself.
 
+## Task associations
+
+```sh
+taskmailctl tasks
+taskmailctl link 42 --message-id '<original@example.org>'
+taskmailctl unlink 42 --message-id '<original@example.org>'
+```
+
+Without `--message-id`, link/unlink read the Message-ID from an email on stdin.
+
+Task references accept a Todoman numeric ID or `uid:the-vtodo-uid`. Set
+`todo_config` if Todoman needs a non-default configuration file.
+
+Each watched thread is anchored by a persistent, repeated VTODO TEXT property:
+
+```ical
+X-TASK-MAIL-MESSAGE-ID:original@example.org
+X-TASK-MAIL-MESSAGE-ID:another@example.net
+```
+
+Unknown properties, their duplicates, and unrelated folding are preserved when
+taskmail edits a file. Updates replace the file atomically and check for changes
+before replacement. Do not edit/synchronize the same task concurrently: external
+programs do not share taskmail's transaction and an optimistic check cannot
+eliminate every race. Multi-VTODO files (including recurrence exceptions sharing
+a file) are rejected rather than edited ambiguously. File symlinks are not
+rewritten, and directory traversal does not follow nested symlinks.
+
+The cache and notifications are local; only task associations synchronize through
+CalDAV. Verify unknown-property preservation by your server and Todoman before
+using real tasks.
+
 ## Mutt annotation prototype
 
 ```muttrc
