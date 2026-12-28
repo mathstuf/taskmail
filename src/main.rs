@@ -183,10 +183,11 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn edit_links(
-    _config: &config::Config,
+    config: &config::Config,
     task: &vtodo::Task,
     update: impl FnOnce(&mut std::collections::BTreeSet<String>),
 ) -> Result<()> {
+    let _sync_lock = taskmail::vdirsyncer::Locks::for_task(config, &task.path)?;
     let task = task.reread()?;
     let mut links = task.message_ids.clone();
     update(&mut links);

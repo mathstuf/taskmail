@@ -60,6 +60,11 @@ pub fn task(config: &Config, reference: &str, action: TaskAction) -> Result<()> 
             } else {
                 None
             };
+            let _sync_lock = if matches!(action, TaskAction::Edit) {
+                Some(crate::vdirsyncer::Locks::for_task(config, &task.path)?)
+            } else {
+                None
+            };
             let status = todo(config)
                 .args([action.subcommand(), &id])
                 .stdin(Stdio::inherit())

@@ -94,6 +94,7 @@ pub fn link_target(
         "task_dirs must be configured before creating tasks"
     );
     let _edit_lock = crate::state::edit_lock(&config.state)?;
+    let _sync_lock = crate::vdirsyncer::Locks::all(config)?;
     let mut command = crate::navigation::todo(config);
     command.args(["--color", "never", "new"]);
     if let Some(list) = list {

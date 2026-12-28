@@ -12,6 +12,7 @@ pub mod state;
 pub mod storage;
 pub mod text;
 pub mod todoman;
+pub mod vdirsyncer;
 pub mod vtodo;
 
 #[cfg(test)]
