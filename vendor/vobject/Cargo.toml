@@ -1,0 +1,23 @@
+[package]
+name = "vobject"
+version = "0.8.0"
+edition = "2021"
+description = "Simple VObject parsing library."
+
+authors = ["Markus Unterwaditzer <markus@unterwaditzer.net>"]
+license = "MIT"
+
+homepage = "http://rust-vobject.unterwaditzer.net/"
+documentation = "http://rust-vobject.unterwaditzer.net/"
+repository = "https://github.com/untitaker/rust-vobject"
+readme = "README.md"
+keywords = ["vobject", "icalendar", "calendar", "contacts"]
+rust-version = "1.70"
+
+[dependencies]
+chrono      = { version = "0.4", optional = true }
+thiserror = "1.0"
+
+[features]
+default         = []
+timeconversions = ["chrono"]
