@@ -13,12 +13,15 @@ justifications.
 
 ## Calendar editing
 
-Use the generic `icalendar` parse tree for edits so repeated properties and
+Use the generic `vobject` component tree for edits so repeated properties and
 unknown components survive serialization. The crate's writer owns CRLF and
 folding; taskmail does not preserve original physical formatting. Round-trip
 tests cover escaped literal backslashes, UTF-8 folding with the property name
 included in the line-length limit, duplicate properties, alarms, and sibling
-VTODOs.
+VTODOs, quoted parameter lists, and untouched URI values. Decode TEXT only when
+reading fields with TEXT semantics; leave unrelated raw property values alone.
+The [temporary dependency notes](../vendor/README.md) record the exact upstream
+PR revisions and the migration path to vobject 0.10.
 
 If the requested links already match the current task, return before serializing
 or creating a temporary file. A no-op must preserve bytes, inode, and modification
@@ -71,6 +74,8 @@ acceptance experiment. Keep measurement results in local notes, not source docs.
   dependency stubs. It never contacts a running user manager or installs units.
 - `scripts/check-vdirsyncer.py` uses real vdirsyncer collection transactions in
   separate processes to check mutual exclusion without changing status records.
+- `cargo test --locked --manifest-path vendor/vobject/Cargo.toml --all-targets`
+  also runs the temporary dependency's upstream and supplemental regression tests.
 
 ## Outstanding deployment checks
 

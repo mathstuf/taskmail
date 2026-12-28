@@ -13,7 +13,6 @@ path = "src/main.rs"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
-icalendar = "0.17"
 mailparse = "0.16"
 quick-xml = "0.38"
 rayon = "1"
@@ -24,6 +23,7 @@ toml = "0.8"
 tempfile = "3"
 walkdir = "2"
 shellexpand = "3"
+vobject = { path = "vendor/vobject" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

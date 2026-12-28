@@ -8,10 +8,16 @@ X-TASK-MAIL-MESSAGE-ID;VALUE=TEXT:another@example.net
 ```
 
 The property has TEXT semantics; taskmail writes `VALUE=TEXT` explicitly.
-`icalendar` handles parsing, TEXT escapes, folding, and serialization. Edits
+`vobject` handles parsing, TEXT escapes, folding, and serialization. Edits
 change the selected UID's link properties in the generic calendar tree, retaining
 duplicate unknown properties and sibling components. Writing normalizes the
-file to CRLF and canonical folding; original physical formatting is not retained.
+file to CRLF, canonical folding, and property-name ordering; original physical
+formatting is not retained. If the requested links already match the current
+task, no serialization, temporary file, or task-file write occurs: the original
+bytes, inode, and modification time are preserved.
+
+The migration currently uses a [temporary source snapshot](../vendor/README.md)
+pending vobject 0.10.
 
 RFC 5545 §3.3.11 permits escaped line breaks in TEXT values such as summaries.
 Other raw control characters are not valid iCalendar TEXT, but display adapters

@@ -1,10 +1,10 @@
 //! Local VTODO storage. Synchronization is deliberately outside this module.
 use anyhow::{Context as _, Result, bail, ensure};
-use icalendar::parser::{Calendar, Component, Property, read_calendar, unfold};
 use rayon::prelude::*;
 use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use vobject::{Component, Property, parse_component, write_component};
 
 /// A repeatable RFC 5545 TEXT property anchoring one watched message.
 pub const LINK_PROPERTY: &str = "X-TASK-MAIL-MESSAGE-ID";
@@ -19,34 +19,45 @@ pub struct Task {
     pub message_ids: BTreeSet<String>,
 }
 
-fn value<'a>(component: &'a Component<'_>, name: &str) -> Option<&'a str> {
+fn properties<'a>(component: &'a Component, name: &'a str) -> impl Iterator<Item = &'a Property> {
     component
-        .properties
-        .iter()
-        .find(|property| property.name.as_str().eq_ignore_ascii_case(name))
-        .map(|property| property.val.as_str())
+        .props
+        .values()
+        .flatten()
+        .filter(move |property| property.name.eq_ignore_ascii_case(name))
 }
 
-fn link_value(property: &Property<'_>) -> Result<String> {
-    // The application defines this X-property as TEXT; the generic parser
-    // needs that type supplied when the property does not declare VALUE.
-    let text = if let Some(parameter) = property
+fn value(component: &Component, name: &str) -> Option<String> {
+    properties(component, name)
+        .next()
+        .map(Property::value_as_string)
+}
+
+fn read_calendar(text: &str) -> Result<Component> {
+    let calendar = parse_component(text)?;
+    ensure!(
+        calendar.name.eq_ignore_ascii_case("VCALENDAR"),
+        "expected a VCALENDAR component"
+    );
+    Ok(calendar)
+}
+
+fn link_value(property: &Property) -> Result<String> {
+    // This X-property defaults to TEXT; explicit non-TEXT declarations are invalid.
+    if let Some((_, values)) = property
         .params
         .iter()
-        .find(|parameter| parameter.key.as_str().eq_ignore_ascii_case("VALUE"))
+        .find(|(name, _)| name.eq_ignore_ascii_case("VALUE"))
     {
         ensure!(
-            parameter
-                .val
-                .as_ref()
-                .is_some_and(|value| value.as_str().eq_ignore_ascii_case("TEXT")),
+            values.len() == 1
+                && values
+                    .iter()
+                    .all(|value| value.eq_ignore_ascii_case("TEXT")),
             "{LINK_PROPERTY} must have a TEXT value"
         );
-        property.val.clone()
-    } else {
-        property.val.clone().unescape_text()
-    };
-    crate::email::message_id(text.as_str())
+    }
+    crate::email::message_id(&property.value_as_string())
 }
 
 impl Task {
@@ -76,39 +87,30 @@ impl Task {
     }
 
     fn parse_all(path: &Path, text: &str) -> Result<Vec<Self>> {
-        let normalized = unfold(&text.replace("\r\n", "\n"));
-        let calendar = read_calendar(&normalized)
-            .map_err(anyhow::Error::msg)
-            .with_context(|| format!("parsing {}", path.display()))?;
+        let calendar =
+            read_calendar(text).with_context(|| format!("parsing {}", path.display()))?;
         Self::from_calendar(path, &calendar)
     }
 
-    fn from_calendar(path: &Path, calendar: &Calendar<'_>) -> Result<Vec<Self>> {
+    fn from_calendar(path: &Path, calendar: &Component) -> Result<Vec<Self>> {
         calendar
-            .components
+            .subcomponents
             .iter()
             .filter(|component| component.name.as_str().eq_ignore_ascii_case("VTODO"))
             .map(|component| {
-                let uids: Vec<_> = component
-                    .properties
-                    .iter()
-                    .filter(|property| property.name.as_str().eq_ignore_ascii_case("UID"))
-                    .collect();
+                let uids: Vec<_> = properties(component, "UID").collect();
                 let [uid] = uids.as_slice() else {
                     bail!("VTODO must contain one UID in {}", path.display());
                 };
-                let uid = uid.val.to_string();
+                let uid = uid.value_as_string();
                 ensure!(!uid.is_empty(), "VTODO has no UID");
-                let message_ids = component
-                    .properties
-                    .iter()
-                    .filter(|property| property.name.as_str().eq_ignore_ascii_case(LINK_PROPERTY))
+                let message_ids = properties(component, LINK_PROPERTY)
                     .map(link_value)
                     .collect::<Result<_>>()?;
                 Ok(Self {
                     path: path.to_path_buf(),
                     uid,
-                    summary: value(component, "SUMMARY").unwrap_or_default().to_owned(),
+                    summary: value(component, "SUMMARY").unwrap_or_default(),
                     active: !value(component, "STATUS").is_some_and(|status| {
                         status.eq_ignore_ascii_case("COMPLETED")
                             || status.eq_ignore_ascii_case("CANCELLED")
@@ -180,8 +182,7 @@ fn read_for_edit(path: &Path) -> Result<(std::fs::File, String)> {
 /// not an atomic compare-and-swap with unrelated writers.
 pub fn set_links(task: &Task, message_ids: &BTreeSet<String>) -> Result<()> {
     let (source, original) = read_for_edit(&task.path)?;
-    let normalized = unfold(&original.replace("\r\n", "\n"));
-    let mut calendar = read_calendar(&normalized).map_err(anyhow::Error::msg)?;
+    let mut calendar = read_calendar(&original)?;
     let tasks = Task::from_calendar(&task.path, &calendar)?;
     let matching: Vec<_> = tasks
         .iter()
@@ -199,24 +200,21 @@ pub fn set_links(task: &Task, message_ids: &BTreeSet<String>) -> Result<()> {
         return Ok(());
     }
     let component = calendar
-        .components
+        .subcomponents
         .iter_mut()
         .filter(|component| component.name.as_str().eq_ignore_ascii_case("VTODO"))
         .nth(*index)
         .context("selected VTODO disappeared")?;
     component
-        .properties
-        .retain(|property| !property.name.as_str().eq_ignore_ascii_case(LINK_PROPERTY));
+        .props
+        .retain(|name, _| !name.eq_ignore_ascii_case(LINK_PROPERTY));
     for id in message_ids {
         let id = crate::email::message_id(id)?;
-        component.properties.push(
-            icalendar::Property::new(LINK_PROPERTY, id)
-                .add_parameter("VALUE", "TEXT")
-                .done()
-                .into(),
-        );
+        let mut property = Property::new(LINK_PROPERTY, id);
+        property.params.insert("VALUE".into(), vec!["TEXT".into()]);
+        component.push(property);
     }
-    let output = calendar.to_string();
+    let output = write_component(&calendar);
     let parent = task.path.parent().context("task has no parent directory")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     temporary
@@ -320,21 +318,18 @@ mod tests {
         assert_eq!(task.summary, "Deploy, safely");
         let ids = BTreeSet::from(["new@example.org".into()]);
         set_links(&task, &ids).unwrap();
-        let before_text = unfold(&ORIGINAL.replace("\r\n", "\n"));
         let edited = std::fs::read_to_string(&path).unwrap();
-        let after_text = unfold(&edited.replace("\r\n", "\n"));
-        let mut before = read_calendar(&before_text).unwrap();
-        let mut after = read_calendar(&after_text).unwrap();
+        let mut before = read_calendar(ORIGINAL).unwrap();
+        let mut after = read_calendar(&edited).unwrap();
         for calendar in [&mut before, &mut after] {
             calendar
-                .components
+                .subcomponents
                 .first_mut()
                 .unwrap()
-                .properties
-                .retain(|property| !property.name.as_str().eq_ignore_ascii_case(LINK_PROPERTY));
+                .props
+                .retain(|name, _| !name.eq_ignore_ascii_case(LINK_PROPERTY));
         }
-        assert_eq!(before.components, after.components);
-        assert_eq!(before.properties, after.properties);
+        assert_eq!(write_component(&before), write_component(&after));
         assert_eq!(Task::read(&path).unwrap().unwrap().message_ids, ids);
     }
 
@@ -437,6 +432,65 @@ mod tests {
                 .lines()
                 .all(|line| line.len() <= 75)
         );
+    }
+
+    #[test]
+    fn preserves_quoted_parameter_lists_and_unmodified_uri_values() {
+        let dir = crate::test_dir();
+        let path = dir.path().join("task.ics");
+        let original = ORIGINAL.replace(
+            "UID:task-1\r\n",
+            concat!(
+                "UID:task-1\r\n",
+                "ATTENDEE;CN=\"Ops: ^'Team^'^^\";",
+                "DELEGATED-TO=\"mailto:a@example.org\",\"mailto:b@example.org\":",
+                "mailto:ops@example.org\r\n",
+                "URL:https://example.org/tasks?items=one,two;three\r\n",
+                "X-RAW;VALUE=TEXT:literal\\\\N\\, text\r\n",
+            ),
+        );
+        std::fs::write(&path, &original).unwrap();
+        let task = Task::read(&path).unwrap().unwrap();
+        set_links(&task, &BTreeSet::from(["new@example.org".into()])).unwrap();
+        let before = read_calendar(&original).unwrap();
+        let edited = std::fs::read_to_string(&path).unwrap();
+        let after = read_calendar(&edited).unwrap();
+        for name in ["ATTENDEE", "URL", "X-RAW"] {
+            let before = properties(&before.subcomponents[0], name).next().unwrap();
+            let after = properties(&after.subcomponents[0], name).next().unwrap();
+            assert_eq!(after.params, before.params);
+            assert_eq!(after.raw_value, before.raw_value);
+        }
+        let attendee = properties(&after.subcomponents[0], "ATTENDEE")
+            .next()
+            .unwrap();
+        assert_eq!(attendee.params["CN"], ["Ops: \"Team\"^"]);
+        assert_eq!(
+            attendee.params["DELEGATED-TO"],
+            ["mailto:a@example.org", "mailto:b@example.org"]
+        );
+        assert!(edited.lines().all(|line| line.len() <= 75));
+    }
+
+    #[test]
+    fn reads_and_updates_case_insensitive_task_properties() {
+        let dir = crate::test_dir();
+        let path = dir.path().join("task.ics");
+        let original = ORIGINAL
+            .replace("VTODO", "vtodo")
+            .replace("UID:", "uId:")
+            .replace("SUMMARY:", "SuMmArY:")
+            .replace(LINK_PROPERTY, "x-task-mail-message-id");
+        std::fs::write(&path, original).unwrap();
+        let task = Task::read(&path).unwrap().unwrap();
+        assert_eq!(task.uid, "task-1");
+        assert_eq!(task.summary, "Deploy, safely");
+        assert_eq!(task.message_ids.len(), 2);
+        let ids = BTreeSet::from(["new@example.org".into()]);
+        set_links(&task, &ids).unwrap();
+        let edited = std::fs::read_to_string(&path).unwrap();
+        assert!(!edited.contains("x-task-mail-message-id"));
+        assert_eq!(Task::read(&path).unwrap().unwrap().message_ids, ids);
     }
 
     #[test]
