@@ -50,7 +50,7 @@ pub fn link_target(
             return crate::navigation::resolve(config, &choice).map(|(task, _)| task);
         }
     }
-    let default = crate::text::single_line(summary.unwrap_or(&message.subject));
+    let default = crate::text::single_line(summary.or(message.subject.as_deref()).unwrap_or("(no subject)"));
     let summary = if new {
         default
     } else {

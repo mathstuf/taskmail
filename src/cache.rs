@@ -4,42 +4,34 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 use std::time::Duration;
 
+/// How a message is associated with a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Association {
+    Direct,
+    Thread,
+}
+
+impl Association {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Thread => "thread",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Annotation {
     pub message_id: String,
     pub task_uid: String,
     pub summary: String,
-    pub direct: bool,
+    pub association: Association,
 }
 
-/// Only the explicitly invoked refresh path may create or write this database.
-pub fn writer(path: &Path) -> Result<Connection> {
-    if let Some(parent) = path.parent() {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
-    }
-    use std::os::unix::fs::OpenOptionsExt;
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-    {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error.into()),
-    }
-    let connection = Connection::open(path)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
-    connection.pragma_update(None, "journal_mode", "WAL")?;
-    Ok(connection)
-}
-
+/// Only explicitly invoked refreshes replace the annotation snapshot.
 pub fn replace(path: &Path, annotations: &[Annotation]) -> Result<()> {
-    let mut connection = writer(path)?;
+    let mut connection = crate::storage::writer(path)?;
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS annotation (
             message_id TEXT NOT NULL,
@@ -62,7 +54,7 @@ pub fn replace(path: &Path, annotations: &[Annotation]) -> Result<()> {
                 annotation.message_id,
                 annotation.task_uid,
                 annotation.summary,
-                annotation.direct,
+                annotation.association == Association::Direct,
             ])?;
         }
     }
@@ -83,16 +75,22 @@ pub fn lookup(path: &Path, message_id: &str) -> Result<Vec<Annotation>> {
     )?;
     let rows = statement.query_map([message_id.trim().trim_matches(['<', '>'])], |row| {
         Ok(Annotation {
-            message_id: message_id.to_string(),
+            message_id: message_id.to_owned(),
             task_uid: row.get(0)?,
             summary: row.get(1)?,
-            direct: row.get(2)?,
+            association: if row.get(2)? {
+                Association::Direct
+            } else {
+                Association::Thread
+            },
         })
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "Fixture operations must succeed")]
+#[expect(clippy::panic, reason = "Unexpected error variants must fail the test")]
 mod tests {
     use super::*;
 
@@ -104,15 +102,18 @@ mod tests {
             message_id: "a@example.org".into(),
             task_uid: "task-1".into(),
             summary: "An update".into(),
-            direct: true,
+            association: Association::Direct,
         };
         let mut indirect = direct.clone();
-        indirect.direct = false;
+        indirect.association = Association::Thread;
         replace(&path, &[direct.clone(), indirect]).unwrap();
         assert_eq!(lookup(&path, "a@example.org").unwrap(), vec![direct]);
-        assert!(lookup(&path, "missing").unwrap().is_empty());
+        assert_eq!(lookup(&path, "missing").unwrap(), Vec::<Annotation>::new());
         replace(&path, &[]).unwrap();
-        assert!(lookup(&path, "a@example.org").unwrap().is_empty());
+        assert_eq!(
+            lookup(&path, "a@example.org").unwrap(),
+            Vec::<Annotation>::new()
+        );
     }
 
     #[test]

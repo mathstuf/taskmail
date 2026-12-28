@@ -1,4 +1,5 @@
 /// Keep untrusted email and task text from becoming terminal control sequences.
+#[must_use]
 pub fn single_line(text: &str) -> String {
     text.chars()
         .map(|character| {
@@ -12,6 +13,10 @@ pub fn single_line(text: &str) -> String {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::non_ascii_literal,
+    reason = "Unicode fixtures exercise display sanitization"
+)]
 mod tests {
     #[test]
     fn removes_controls_without_destroying_unicode_text() {

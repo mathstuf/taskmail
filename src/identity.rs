@@ -1,58 +1,83 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
+#[cfg(unix)]
 use std::ffi::{CStr, CString};
 use std::path::Path;
 
 struct Regex {
     expression: String,
+    #[cfg(unix)]
     compiled: Box<libc::regex_t>,
 }
 
 impl Regex {
     fn new(expression: &str) -> Result<Self> {
-        let pattern = CString::new(expression)?;
-        let mut compiled = Box::<libc::regex_t>::new_uninit();
-        // regcomp initializes the allocation on success; regfree owns its internals.
-        let status = unsafe {
-            libc::regcomp(
-                compiled.as_mut_ptr(),
-                pattern.as_ptr(),
-                libc::REG_EXTENDED | libc::REG_ICASE | libc::REG_NOSUB,
-            )
-        };
-        if status != 0 {
-            let mut buffer = [0 as libc::c_char; 256];
-            unsafe {
-                libc::regerror(status, std::ptr::null(), buffer.as_mut_ptr(), buffer.len());
+        #[cfg(unix)]
+        {
+            let pattern = CString::new(expression)?;
+            let mut compiled = Box::<libc::regex_t>::new_uninit();
+            // SAFETY: the writable allocation fits regex_t; pattern is NUL-terminated.
+            let status = unsafe {
+                libc::regcomp(
+                    compiled.as_mut_ptr(),
+                    pattern.as_ptr(),
+                    libc::REG_EXTENDED | libc::REG_ICASE | libc::REG_NOSUB,
+                )
+            };
+            if status != 0 {
+                // POSIX regerror reports the required size, including its NUL.
+                // SAFETY: POSIX permits null buffers when requesting the required size.
+                let length =
+                    unsafe { libc::regerror(status, std::ptr::null(), std::ptr::null_mut(), 0) };
+                let mut buffer: Vec<libc::c_char> = vec![0; length.max(1)];
+                // SAFETY: the allocated buffer has the complete reported capacity.
+                unsafe {
+                    libc::regerror(status, std::ptr::null(), buffer.as_mut_ptr(), buffer.len());
+                }
+                // SAFETY: regerror always NUL-terminates a nonempty output buffer.
+                let error = unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy();
+                bail!("invalid alternates regex {expression:?}: {error}");
             }
-            let error = unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy();
-            bail!("invalid alternates regex {expression:?}: {error}");
+            Ok(Self {
+                expression: expression.into(),
+                // SAFETY: regcomp succeeded and initialized the regex_t allocation.
+                compiled: unsafe { compiled.assume_init() },
+            })
         }
-        Ok(Self {
-            expression: expression.into(),
-            compiled: unsafe { compiled.assume_init() },
-        })
+        #[cfg(not(unix))]
+        {
+            unimplemented!("Who uses mutt, notmuch, and todoman on Windows?")
+        }
     }
 
     fn matches(&self, address: &str) -> bool {
-        let Ok(address) = CString::new(address) else {
-            return false;
-        };
-        // REG_NOSUB means no output match buffer is required.
-        unsafe {
-            libc::regexec(
-                &*self.compiled,
-                address.as_ptr(),
-                0,
-                std::ptr::null_mut(),
-                0,
-            ) == 0
+        #[cfg(unix)]
+        {
+            let Ok(address) = CString::new(address) else {
+                return false;
+            };
+            // SAFETY: this compiled regex is valid and REG_NOSUB needs no match buffer.
+            unsafe {
+                libc::regexec(
+                    &raw const *self.compiled,
+                    address.as_ptr(),
+                    0,
+                    std::ptr::null_mut(),
+                    0,
+                ) == 0
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            unimplemented!("Who uses mutt, notmuch, and todoman on Windows?")
         }
     }
 }
 
+#[cfg(unix)]
 impl Drop for Regex {
     fn drop(&mut self) {
-        unsafe { libc::regfree(&mut *self.compiled) }
+        // SAFETY: only successful regcomp allocations reach this owning wrapper.
+        unsafe { libc::regfree(&raw mut *self.compiled) }
     }
 }
 
@@ -77,14 +102,14 @@ impl Identities {
             includes: Vec::new(),
             excludes: Vec::new(),
         };
-        for line in text.replace("\\\n", "").lines() {
+        for line in join_continuations(text).lines() {
             let tokens = tokens(line)?;
-            let Some(command) = tokens.first().map(String::as_str) else {
+            let Some((command, arguments)) = tokens.split_first() else {
                 continue;
             };
-            match command {
+            match command.as_str() {
                 "set" => {
-                    let setting = tokens[1..].join(" ");
+                    let setting = arguments.join(" ");
                     let Some((name, value)) = setting.split_once('=') else {
                         bail!("identity file only supports set from=ADDRESS");
                     };
@@ -103,54 +128,77 @@ impl Identities {
                     identities.from = addresses;
                 }
                 "alternates" | "unalternates" => {
-                    ensure!(tokens.len() > 1, "{command} requires at least one pattern");
-                    let mut index = 1;
-                    while index < tokens.len() {
-                        let pattern = &tokens[index];
+                    ensure!(
+                        !arguments.is_empty(),
+                        "{command} requires at least one pattern"
+                    );
+                    let mut arguments = arguments.iter();
+                    while let Some(pattern) = arguments.next() {
                         if pattern == "-group" {
-                            ensure!(index + 1 < tokens.len(), "-group requires a name");
-                            index += 2;
+                            ensure!(arguments.next().is_some(), "-group requires a name");
                             continue;
                         }
                         if command == "unalternates" && pattern == "*" {
                             identities.includes.clear();
-                        } else if command == "alternates" {
-                            identities
-                                .excludes
-                                .retain(|regex| regex.expression != *pattern);
-                            identities
-                                .includes
-                                .retain(|regex| regex.expression != *pattern);
-                            identities.includes.push(Regex::new(pattern)?);
                         } else {
                             identities
                                 .includes
-                                .retain(|regex| regex.expression != *pattern);
+                                .retain(|rule| rule.expression != *pattern);
                             identities
                                 .excludes
-                                .retain(|regex| regex.expression != *pattern);
-                            identities.excludes.push(Regex::new(pattern)?);
+                                .retain(|rule| rule.expression != *pattern);
+                            let rules = if command == "alternates" {
+                                &mut identities.includes
+                            } else {
+                                &mut identities.excludes
+                            };
+                            rules.push(Regex::new(pattern)?);
                         }
-                        index += 1;
                     }
                 }
                 _ => bail!("unsupported identity-file command: {command}"),
             }
         }
         ensure!(
-            !identities.from.is_empty() || !identities.includes.is_empty(),
+            !identities.is_empty(),
             "identity file defines no own addresses"
         );
         Ok(identities)
     }
 
+    #[must_use]
     pub fn is_own(&self, address: &str) -> bool {
         self.from
             .iter()
             .any(|from| from.eq_ignore_ascii_case(address))
-            || (self.includes.iter().any(|regex| regex.matches(address))
-                && !self.excludes.iter().any(|regex| regex.matches(address)))
+            // Mutt exclusions override every positive rule, not just earlier ones.
+            || (self.includes.iter().any(|rule| rule.matches(address))
+                && !self.excludes.iter().any(|rule| rule.matches(address)))
     }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.from.is_empty() && self.includes.is_empty()
+    }
+}
+
+/// Mutt joins physical lines before tokenization, including inside quotes.
+fn join_continuations(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for physical in text.split_inclusive('\n') {
+        if let Some(line) = physical.strip_suffix('\n') {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if let Some(continued) = line.strip_suffix('\\') {
+                result.push_str(continued);
+            } else {
+                result.push_str(line);
+                result.push('\n');
+            }
+        } else {
+            result.push_str(physical);
+        }
+    }
+    result
 }
 
 /// Accept a deliberately static subset, rather than execute arbitrary Mutt configuration.
@@ -202,6 +250,11 @@ fn tokens(line: &str) -> Result<Vec<String>> {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "Fixture operations must succeed")]
+#[expect(
+    clippy::expect_used,
+    reason = "Fixture rejection must produce an error"
+)]
 mod tests {
     use super::*;
 
@@ -225,6 +278,58 @@ mod tests {
             Identities::parse("alternates '^a@b$'\nunalternates '^a@b$'\nalternates '^a@b$'")
                 .unwrap();
         assert!(identities.is_own("a@b"));
+    }
+
+    #[test]
+    fn exclusions_veto_different_includes_regardless_of_command_order() {
+        for config in [
+            "alternates '.*@example[.]org$'\nunalternates '^blocked@example[.]org$'\n",
+            "unalternates '^blocked@example[.]org$'\nalternates '.*@example[.]org$'\n",
+        ] {
+            let identities = Identities::parse(config).unwrap();
+            assert!(identities.is_own("mine@example.org"));
+            assert!(!identities.is_own("blocked@example.org"));
+        }
+    }
+
+    #[test]
+    fn clearing_alternates_retains_from_and_global_exclusions() {
+        let identities = Identities::parse(
+            "set from=primary@example.org\nalternates '^old@example[.]org$'\n\
+             unalternates '^blocked@example[.]org$'\nunalternates *\n\
+             alternates '^new@example[.]org$' '.*@example[.]org$'\n",
+        )
+        .unwrap();
+        assert!(identities.is_own("primary@example.org"));
+        assert!(identities.is_own("new@example.org"));
+        assert!(!identities.is_own("blocked@example.org"));
+        let cleared = Identities::parse(
+            "set from=primary@example.org\nalternates '^old@example[.]org$'\nunalternates *",
+        )
+        .unwrap();
+        assert!(!cleared.is_own("old@example.org"));
+    }
+
+    #[test]
+    fn continuation_removes_one_backslash_even_after_another_backslash() {
+        for newline in ["\n", "\r\n"] {
+            let text = format!("alternates '^alias\\\\{newline}.example[.]org$'{newline}");
+            assert_eq!(
+                join_continuations(&text),
+                "alternates '^alias\\.example[.]org$'\n"
+            );
+            let identities = Identities::parse(&text).unwrap();
+            assert!(identities.is_own("alias.example.org"));
+            assert!(!identities.is_own("aliasXexample.org"));
+        }
+    }
+
+    #[test]
+    fn unterminated_final_escape_is_not_discarded_as_a_continuation() {
+        let text = "alternates ^a@b$\\";
+        assert_eq!(join_continuations(text), text);
+        let error = Identities::parse(text).err().unwrap();
+        assert_eq!(error.to_string(), "trailing escape in identity file");
     }
 
     #[test]

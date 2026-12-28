@@ -1,10 +1,10 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::cache::Annotation;
+use crate::cache::{Annotation, Association};
 use crate::config::Config;
 use crate::email::Message;
 use crate::vtodo::Task;
@@ -15,6 +15,7 @@ pub struct Watched {
     pub messages: Vec<Message>,
 }
 
+#[must_use]
 pub fn command(config: &Config) -> Command {
     let mut command = Command::new(&config.notmuch);
     if let Some(path) = &config.notmuch_config {
@@ -24,6 +25,7 @@ pub fn command(config: &Config) -> Command {
 }
 
 /// Xapian boolean terms escape embedded quotes by doubling them, not with backslashes.
+#[must_use]
 pub fn term(prefix: &str, value: &str) -> String {
     format!("{prefix}:\"{}\"", value.replace('"', "\"\""))
 }
@@ -61,7 +63,18 @@ pub fn messages(config: &Config, query: &str) -> Result<Vec<Message>> {
     for path in files(config, query)? {
         match crate::email::read_message(&path) {
             Ok(message) => {
-                messages.entry(message.id.clone()).or_insert(message);
+                // A sent copy may keep the postponed draft's Message-ID.
+                // Prefer it regardless of notmuch's file ordering.
+                match messages.entry(message.id.clone()) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(message);
+                    }
+                    Entry::Occupied(mut entry) => {
+                        if entry.get().draft && !message.draft {
+                            entry.insert(message);
+                        }
+                    }
+                }
             }
             Err(error) => eprintln!("taskmailctl: skipping {}: {error:#}", path.display()),
         }
@@ -92,7 +105,11 @@ pub fn refresh(config: &Config) -> Result<Vec<Watched>> {
                 message_id: message.id.clone(),
                 task_uid: watch.task.uid.clone(),
                 summary: watch.task.summary.clone(),
-                direct: watch.task.message_ids.contains(&message.id),
+                association: if watch.task.message_ids.contains(&message.id) {
+                    Association::Direct
+                } else {
+                    Association::Thread
+                },
             })
         })
         .collect();
@@ -101,12 +118,13 @@ pub fn refresh(config: &Config) -> Result<Vec<Watched>> {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "Fixture operations must succeed")]
 mod tests {
     use super::*;
 
     #[test]
     fn quotes_boolean_terms_and_expands_threads_dynamically() {
-        let ids = vec!["a\"b@example.org".to_string(), "other@example.org".into()];
+        let ids = vec!["a\"b@example.org".to_owned(), "other@example.org".into()];
         assert_eq!(
             thread_query(&ids).unwrap(),
             "thread:\"{id:\"\"a\"\"\"\"b@example.org\"\" or id:\"\"other@example.org\"\"}\""

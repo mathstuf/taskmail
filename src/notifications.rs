@@ -100,7 +100,7 @@ fn is_own(message: &Message, identities: &Identities) -> bool {
 fn answered(
     messages: &[Message],
     identities: &Identities,
-    sent: &BTreeSet<String>,
+    sent: Option<&BTreeSet<String>>,
 ) -> BTreeSet<String> {
     let by_id: BTreeMap<_, _> = messages
         .iter()
@@ -108,7 +108,10 @@ fn answered(
         .collect();
     let mut answered = BTreeSet::new();
     for message in messages {
-        if is_own(message, identities) && sent.contains(&message.id) {
+        if !message.draft
+            && is_own(message, identities)
+            && sent.is_none_or(|sent| sent.contains(&message.id))
+        {
             let mut pending: Vec<_> = message.references.iter().cloned().collect();
             while let Some(id) = pending.pop() {
                 if answered.insert(id.clone())
@@ -124,10 +127,6 @@ fn answered(
 
 pub fn run(config: &Config, dry_run: bool) -> Result<()> {
     let identities = Identities::load(config.identity_file.as_deref())?;
-    ensure!(
-        !config.sent_query.trim().is_empty(),
-        "sent_query must identify indexed sent mail"
-    );
     let _edit_lock = crate::state::edit_lock(&config.state)?;
     let mut connection = crate::state::open(&config.state)?;
     schema(&connection)?;
@@ -135,18 +134,25 @@ pub fn run(config: &Config, dry_run: bool) -> Result<()> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let watched = crate::notmuch::refresh(config)?;
     baseline_new(&transaction, config, &watched)?;
-    let sent: BTreeSet<_> = crate::notmuch::search(config, "messages", &config.sent_query)?
-        .into_iter()
-        .map(|id| id.strip_prefix("id:").unwrap_or(&id).to_string())
-        .collect();
+    let sent: Option<BTreeSet<_>> = config
+        .sent_query
+        .as_ref()
+        .map(|query| {
+            ensure!(!query.trim().is_empty(), "sent_query cannot be empty");
+            Ok(crate::notmuch::search(config, "messages", query)?
+                .into_iter()
+                .map(|id| id.strip_prefix("id:").unwrap_or(&id).to_owned())
+                .collect())
+        })
+        .transpose()?;
     let mut failed = Vec::new();
     for watch in watched {
-        let answered = answered(&watch.messages, &identities, &sent);
+        let answered = answered(&watch.messages, &identities, sent.as_ref());
         for message in &watch.messages {
             if handled(&transaction, &watch.task.uid, &message.id)? {
                 continue;
             }
-            if is_own(message, &identities) || answered.contains(&message.id) {
+            if message.draft || is_own(message, &identities) || answered.contains(&message.id) {
                 acknowledge(&transaction, &watch.task.uid, &message.id)?;
                 continue;
             }
@@ -154,13 +160,17 @@ pub fn run(config: &Config, dry_run: bool) -> Result<()> {
                 println!(
                     "Would notify: {} -- {}",
                     clean(&watch.task.summary),
-                    clean(&message.subject)
+                    clean(message.subject.as_deref().unwrap_or("(no subject)"))
                 );
                 continue;
             }
             let slug = crate::state::reference(&transaction, &watch.task.uid, &message.id)?;
             let title = format!("New task email: {}", clean(&watch.task.summary));
-            let body = format!("{}\nRef: {slug}", markup(&clean(&message.subject)));
+            let body = format!(
+                "{}\nRef: {slug}\nProfile: {}",
+                markup(&clean(message.subject.as_deref().unwrap_or("(no subject)"))),
+                markup(&config.profile)
+            );
             match Command::new(&config.notify_send)
                 .args([
                     "--app-name=taskmail",
@@ -172,7 +182,7 @@ pub fn run(config: &Config, dry_run: bool) -> Result<()> {
                 .status()
             {
                 Ok(status) if status.success() => {
-                    acknowledge(&transaction, &watch.task.uid, &message.id)?
+                    acknowledge(&transaction, &watch.task.uid, &message.id)?;
                 }
                 result => failed.push(format!("{}: {result:?}", message.id)),
             }
@@ -193,16 +203,19 @@ pub fn run(config: &Config, dry_run: bool) -> Result<()> {
 }
 
 fn clean(text: &str) -> String {
-    crate::text::single_line(&text.chars().take(512).collect::<String>())
+    crate::text::single_line(text)
 }
 
-fn markup(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+fn markup(text: &str) -> std::borrow::Cow<'_, str> {
+    quick_xml::escape::escape(text)
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "Fixture operations must succeed")]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "Test fixtures have known dimensions"
+)]
 mod tests {
     use super::*;
 
@@ -214,9 +227,10 @@ mod tests {
         let identities = Identities::load(Some(&identity)).unwrap();
         let message = |id: &str, from: &str, refs: &[&str]| Message {
             id: id.into(),
-            subject: id.into(),
+            subject: Some(id.into()),
             from: vec![from.into()],
             references: refs.iter().map(|id| (*id).into()).collect(),
+            draft: false,
         };
         let messages = vec![
             message("root", "other@example.org", &[]),
@@ -227,8 +241,42 @@ mod tests {
             message("draft", "me@example.org", &["branch-b"]),
         ];
         assert_eq!(
-            answered(&messages, &identities, &BTreeSet::from(["my-reply".into()])),
+            answered(
+                &messages,
+                &identities,
+                Some(&BTreeSet::from(["my-reply".into()]))
+            ),
             BTreeSet::from(["root".into(), "branch-a".into()])
         );
+        assert!(answered(&messages, &identities, None).contains("branch-b"));
+    }
+
+    #[test]
+    fn postponed_mail_does_not_acknowledge_its_ancestors_even_if_tagged_sent() {
+        let dir = crate::test_dir();
+        let identity = dir.path().join("identity");
+        std::fs::write(&identity, "set from=me@example.org").unwrap();
+        let identities = Identities::load(Some(&identity)).unwrap();
+        let parent =
+            crate::email::parse_message(b"Message-ID: <parent>\nFrom: other@example.org\n\n")
+                .unwrap();
+        let draft = crate::email::parse_message(
+            b"Message-ID: <draft>\nFrom: me@example.org\nIn-Reply-To: <parent>\nX-Mutt-Fcc: =Sent\n\n",
+        ).unwrap();
+        let mut messages = vec![parent, draft];
+        assert!(answered(&messages, &identities, None).is_empty());
+        let sent = BTreeSet::from(["draft".into()]);
+        assert!(answered(&messages, &identities, Some(&sent)).is_empty());
+        messages[1].draft = false;
+        assert_eq!(
+            answered(&messages, &identities, None),
+            BTreeSet::from(["parent".into()])
+        );
+    }
+
+    #[test]
+    fn escapes_markup_in_a_single_library_pass() {
+        assert_eq!(markup("&<>\"'"), "&amp;&lt;&gt;&quot;&apos;");
+        assert_eq!(clean(&"x".repeat(600)).len(), 600);
     }
 }

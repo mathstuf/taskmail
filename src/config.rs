@@ -31,8 +31,9 @@ pub struct Config {
     pub todo_config: Option<PathBuf>,
     /// Desktop notification sender executable.
     pub notify_send: PathBuf,
-    /// notmuch constraint identifying actually sent replies.
-    pub sent_query: String,
+    /// Optional extra notmuch constraint identifying actually sent replies.
+    /// When absent, own-address matching and reply ancestry are sufficient.
+    pub sent_query: Option<String>,
     /// Static Mutt identity fragment defining From, alternates, and unalternates.
     pub identity_file: Option<PathBuf>,
     /// Optional collection mappings to vdirsyncer's existing SQLite item locks.
@@ -70,7 +71,7 @@ impl Default for Config {
             todo: "todo".into(),
             todo_config: None,
             notify_send: "notify-send".into(),
-            sent_query: "tag:sent".into(),
+            sent_query: None,
             identity_file: None,
             vdirsyncer_locks: Vec::new(),
         }
