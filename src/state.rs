@@ -1,28 +1,16 @@
-use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OptionalExtension, params};
+use anyhow::{Context as _, Result, bail};
+use rusqlite::{Connection, OptionalExtension as _, params};
 use std::path::Path;
 
 pub fn edit_lock(path: &Path) -> Result<std::fs::File> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
-    }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(path.with_extension("edit.lock"))?;
+    crate::storage::create_parent(path)?;
+    let file = crate::storage::open_file(&path.with_extension("edit.lock"), false)?;
     file.lock()?;
     Ok(file)
 }
 
 pub fn open(path: &Path) -> Result<Connection> {
-    let connection = crate::cache::writer(path)?;
+    let connection = crate::storage::writer(path)?;
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS reference (
             slug TEXT PRIMARY KEY,
@@ -70,6 +58,8 @@ pub fn resolve(path: &Path, slug: &str) -> Result<(String, String)> {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "Fixture operations must succeed")]
+#[expect(clippy::panic, reason = "Unexpected error variants must fail the test")]
 mod tests {
     use super::*;
 

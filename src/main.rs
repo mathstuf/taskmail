@@ -2,25 +2,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-mod cache;
-mod config;
-mod display;
-mod email;
-mod identity;
-mod interaction;
-mod navigation;
-mod notifications;
-mod notmuch;
-mod state;
-mod text;
-mod vtodo;
-
-#[cfg(test)]
-fn test_dir() -> tempfile::TempDir {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp");
-    std::fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
-}
+use taskmail::{cache, config, display, email, interaction, navigation,
+    notifications, notmuch, state, text, vtodo};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -28,6 +11,9 @@ struct Cli {
     /// Configuration file (otherwise TASKMAIL_CONFIG or XDG_CONFIG_HOME/taskmail/config.toml).
     #[arg(long, global = true)]
     config: Option<PathBuf>,
+    /// Deployment profile (otherwise TASKMAIL_PROFILE or default_profile).
+    #[arg(long, global = true)]
+    profile: Option<String>,
     #[command(subcommand)]
     command: Commands,
 }
@@ -99,7 +85,7 @@ enum Commands {
 
 fn run(cli: Cli) -> Result<()> {
     if let Commands::Index { message_id, format } = &cli.command {
-        let linked = config::Config::load(cli.config.as_deref())
+        let linked = config::Config::load(cli.config.as_deref(), cli.profile.as_deref())
             .ok()
             .and_then(|config| cache::lookup(&config.cache, message_id).ok())
             .is_some_and(|tasks| !tasks.is_empty());
@@ -107,10 +93,10 @@ fn run(cli: Cli) -> Result<()> {
         return Ok(());
     }
     if let Commands::Display = cli.command {
-        let config = config::Config::load(cli.config.as_deref()).ok();
+        let config = config::Config::load(cli.config.as_deref(), cli.profile.as_deref()).ok();
         return display::filter(config.as_ref().map(|config| config.cache.as_path()));
     }
-    let config = config::Config::load(cli.config.as_deref())?;
+    let config = config::Config::load(cli.config.as_deref(), cli.profile.as_deref())?;
     match cli.command {
         Commands::Config => println!("{}", toml::to_string_pretty(&config)?),
         Commands::Tasks => {
