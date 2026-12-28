@@ -1,24 +1,45 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use std::collections::BTreeSet;
-use std::io::{BufRead, Write};
+use std::io::{BufRead as _, Write as _};
 use std::process::Stdio;
 
 use crate::{config::Config, email::Message, vtodo::Task};
 
 fn prompt(question: &str) -> Result<String> {
-    let mut terminal = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-        .context("interactive selection needs a terminal; specify a task ID")?;
+    let mut terminal = terminal_output()?;
     terminal.write_all(question.as_bytes())?;
     terminal.flush()?;
     let mut answer = String::new();
     ensure!(
-        std::io::BufReader::new(terminal).read_line(&mut answer)? != 0,
+        std::io::BufReader::new(terminal_input()?).read_line(&mut answer)? != 0,
         "selection cancelled"
     );
     Ok(answer.trim().into())
+}
+
+const fn terminal_path() -> &'static str {
+    #[cfg(unix)]
+    {
+        "/dev/tty"
+    }
+    #[cfg(not(unix))]
+    {
+        unimplemented!("Who uses mutt, notmuch, and todoman on Windows?")
+    }
+}
+
+fn terminal_input() -> Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .open(terminal_path())
+        .context("interactive selection needs a terminal; specify a task ID")
+}
+
+fn terminal_output() -> Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(terminal_path())
+        .context("interactive selection needs a terminal; specify a task ID")
 }
 
 pub fn link_target(
@@ -33,10 +54,7 @@ pub fn link_target(
         return crate::navigation::resolve(config, task).map(|(task, _)| task);
     }
     if !new {
-        let terminal = std::fs::OpenOptions::new()
-            .write(true)
-            .open("/dev/tty")
-            .context("interactive selection needs a terminal; specify a task ID or --new")?;
+        let terminal = terminal_output()?;
         let status = crate::navigation::todo(config)
             .arg("list")
             .stdin(Stdio::null())
@@ -44,13 +62,26 @@ pub fn link_target(
             .stderr(terminal)
             .status()?;
         ensure!(status.success(), "todo list failed");
-        let choice = prompt("Task ID, uid:UID, or n for new (empty cancels): ")?;
-        ensure!(!choice.is_empty(), "selection cancelled");
-        if choice != "n" {
-            return crate::navigation::resolve(config, &choice).map(|(task, _)| task);
+        loop {
+            let choice = prompt("Task ID, uid:UID, or n for new (empty cancels): ")?;
+            ensure!(!choice.is_empty(), "selection cancelled");
+            if choice == "n" {
+                break;
+            }
+            match crate::navigation::resolve(config, &choice) {
+                Ok((task, _)) => return Ok(task),
+                Err(error) => {
+                    let mut terminal = terminal_output()?;
+                    writeln!(terminal, "Invalid selection: {error:#}")?;
+                }
+            }
         }
     }
-    let default = crate::text::single_line(summary.or(message.subject.as_deref()).unwrap_or("(no subject)"));
+    let default = crate::text::single_line(
+        summary
+            .or(message.subject.as_deref())
+            .unwrap_or("(no subject)"),
+    );
     let summary = if new {
         default
     } else {
@@ -62,14 +93,9 @@ pub fn link_target(
         !config.task_dirs.is_empty(),
         "task_dirs must be configured before creating tasks"
     );
-    let previous: BTreeSet<_> = crate::vtodo::discover(&config.task_dirs)?
-        .into_iter()
-        .map(|task| task.uid)
-        .collect();
+    let _edit_lock = crate::state::edit_lock(&config.state)?;
     let mut command = crate::navigation::todo(config);
-    // Todoman 4.7's porcelain input parser rejects an omitted priority. Normal
-    // creation preserves configured defaults; identify the new UID from disk.
-    command.arg("new");
+    command.args(["--color", "never", "new"]);
     if let Some(list) = list {
         command.args(["--list", list]);
     }
@@ -80,19 +106,13 @@ pub fn link_target(
         .output()?;
     ensure!(
         result.status.success(),
-        "todo new failed: {}\n{}",
-        String::from_utf8_lossy(&result.stderr),
-        String::from_utf8_lossy(&result.stdout)
+        "todo new failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
     );
-    let mut created: Vec<_> = crate::vtodo::discover(&config.task_dirs)?
-        .into_iter()
-        .filter(|task| !previous.contains(&task.uid))
-        .collect();
-    ensure!(
-        created.len() == 1,
-        "created a task but could not identify one new UID in task_dirs; select its Todoman ID manually"
-    );
-    Ok(created.remove(0))
+    let output = String::from_utf8(result.stdout)?;
+    let id = crate::todoman::created_id(&output)?;
+    crate::todoman::resolve(config, &id)
 }
 
 pub fn unlink_target(
@@ -104,7 +124,7 @@ pub fn unlink_target(
     if let Some(reference) = reference {
         return crate::navigation::resolve(config, reference).map(|(task, _)| task);
     }
-    let mut ids = BTreeSet::from([id.to_string()]);
+    let mut ids = BTreeSet::from([id.to_owned()]);
     if thread {
         let query = crate::notmuch::thread_query(&ids)?;
         ids.extend(
@@ -122,15 +142,12 @@ pub fn unlink_target(
         "this {} has no task links",
         if thread { "thread" } else { "message" }
     );
-    let mut terminal = std::fs::OpenOptions::new()
-        .write(true)
-        .open("/dev/tty")
-        .context("interactive selection needs a terminal; specify a task ID")?;
+    let mut terminal = terminal_output()?;
     for (index, task) in tasks.iter().enumerate() {
         writeln!(
             terminal,
             "{}: {} -- {}",
-            index + 1,
+            index.saturating_add(1),
             crate::text::single_line(&task.uid),
             crate::text::single_line(&task.summary)
         )?;

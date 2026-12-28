@@ -36,11 +36,13 @@ def main():
         config = directory / "config.toml"
         mutt_log = directory / "mutt.json"
         mutt = directory / "mutt"
+        # Replace only the viewer: capture the prepared view and arguments without opening a real terminal.
         mutt.write_text(
             "#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
             "view = Path(sys.argv[sys.argv.index('-f') + 1])\n"
             f"Path({str(mutt_log)!r}).write_text(json.dumps({{"
             "'arguments': sys.argv[1:], "
+            "'symlinks': all(p.is_symlink() for p in (view / 'cur').iterdir()), "
             "'messages': [p.read_text() for p in (view / 'cur').iterdir()]"
             "}))\n"
         )
@@ -58,6 +60,7 @@ def main():
         )
         notify.chmod(0o700)
         config.write_text(
+            "[profiles.default]\nsent_query = 'tag:sent'\n"
             f"task_dirs = [{json.dumps(str(tasks))}]\n"
             f"cache = {json.dumps(str(directory / 'cache.sqlite3'))}\n"
             f"state = {json.dumps(str(directory / 'state.sqlite3'))}\n"
@@ -73,13 +76,26 @@ def main():
                 [binary, "--config", str(config), *arguments], input=input, text=True
             )
 
-        def add(mid, parent=None, sender="other@example.org"):
+        for operation, payload in [
+            (["mutt-index", "root@example.org"], None),
+            (["display"], "Message-ID: <root@example.org>\n\nUnchanged body\n"),
+        ]:
+            failed = subprocess.run(
+                [binary, "--config", str(config), "--profile", "missing", *operation],
+                input=payload, capture_output=True, text=True,
+            )
+            assert failed.returncode == 1 and "unknown profile: missing" in failed.stderr
+            if payload is not None:
+                assert failed.stdout == payload
+
+        def add(mid, parent=None, sender="other@example.org", headers=""):
             index = len(list((mail / "new").iterdir()))
             (mail / "new" / str(index)).write_text(
                 f"From: Sender <{sender}>\nTo: me@example.org\n"
                 f"Date: Sat, 26 Dec 2026 12:{index:02}:00 +0000\n"
                 f"Message-ID: <{mid}>\nSubject: Update {index}\n"
                 + (f"In-Reply-To: <{parent}>\nReferences: <{parent}>\n" if parent else "")
+                + headers
                 + "\nBody\n"
             )
         def notmuch(*arguments):
@@ -99,8 +115,8 @@ def main():
         assert {m["id"] for m in snapshot[0]["messages"]} == {
             "root@example.org", "reply@example.org"
         }, snapshot
-        assert run("index", "reply@example.org").startswith("[T] ")
-        assert not run("index", "unrelated@example.org").startswith("[T] ")
+        assert run("mutt-index", "reply@example.org").startswith("[T] ")
+        assert not run("mutt-index", "unrelated@example.org").startswith("[T] ")
         assert "Taskmail-Task: task-1 -- Deploy [thread]" in run(
             "display", input="Message-ID: <reply@example.org>\n\nBody\n"
         )
@@ -109,6 +125,8 @@ def main():
         assert run("reference", "uid:task-1", "--message-id", "reply@example.org").strip() == slug
         run("open", slug)
         opened = json.loads(mutt_log.read_text())
+        assert "-R" in opened["arguments"], opened
+        assert opened["symlinks"], opened
         assert len(opened["messages"]) == 2, opened
         assert any("reply@example" in argument for argument in opened["arguments"]), opened
         run("notify")
@@ -151,10 +169,40 @@ def main():
         notmuch("new")
         run("notify")
         assert len(notifications()) == 3, notifications()
+
+        # Mutt drafts must not count as sent replies even without a sent-mail query.
+        config.write_text(config.read_text().replace("sent_query = 'tag:sent'\n", ""))
+        add("draft-parent@example.org", "root@example.org")
+        add("mutt-draft@example.org", "draft-parent@example.org", "me@example.org",
+            headers="X-Mutt-Fcc: =Sent\n")
+        add("foreign-draft@example.org", "root@example.org",
+            headers="x-mutt-references: <root@example.org>\n")
+        notmuch("new")
+        run("notify")
+        assert len(notifications()) == 4, notifications()
+        messages = {m["id"]: m for m in json.loads(run("refresh", "--json"))[0]["messages"]}
+        assert messages["mutt-draft@example.org"]["draft"]
+        assert messages["foreign-draft@example.org"]["draft"]
+        assert not messages["draft-parent@example.org"]["draft"]
+
+        # A real sent copy with the draft's Message-ID must win over the draft.
+        add("copy-parent@example.org", "root@example.org")
+        add("duplicate-reply@example.org", "copy-parent@example.org", "me@example.org",
+            headers="X-Mutt-Fcc: =Sent\n")
+        notmuch("new")
+        messages = json.loads(run("refresh", "--json"))[0]["messages"]
+        assert next(m for m in messages if m["id"] == "duplicate-reply@example.org")["draft"]
+        add("duplicate-reply@example.org", "copy-parent@example.org", "me@example.org")
+        notmuch("new")
+        messages = json.loads(run("refresh", "--json"))[0]["messages"]
+        assert not next(m for m in messages if m["id"] == "duplicate-reply@example.org")["draft"]
+        run("notify")
+        assert len(notifications()) == 4, notifications()
+
         run("link", "uid:task-1", "--message-id", "reply@example.org")
         run("unlink", "uid:task-1", "--thread", "--message-id", "reply@example.org")
         assert "X-TASK-MAIL-MESSAGE-ID" not in task.read_text()
-        assert not run("index", "root@example.org").startswith("[T] ")
+        assert not run("mutt-index", "root@example.org").startswith("[T] ")
         print("Real notmuch linking, navigation, notifications, suppression, and retry passed.")
 
 

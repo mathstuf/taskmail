@@ -1,11 +1,15 @@
-use anyhow::{Context, Result, bail, ensure};
+//! Local VTODO storage. Synchronization is deliberately outside this module.
+use anyhow::{Context as _, Result, bail, ensure};
+use icalendar::parser::{Calendar, Component, Property, read_calendar, unfold};
+use rayon::prelude::*;
 use std::collections::BTreeSet;
-use std::io::Write;
-use std::ops::Range;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+/// A repeatable RFC 5545 TEXT property anchoring one watched message.
 pub const LINK_PROPERTY: &str = "X-TASK-MAIL-MESSAGE-ID";
 
+/// One independently identified VTODO; serialized in `refresh --json` snapshots.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Task {
     pub path: PathBuf,
@@ -15,315 +19,338 @@ pub struct Task {
     pub message_ids: BTreeSet<String>,
 }
 
-struct Line {
-    raw: Range<usize>,
-    text: String,
+fn value<'a>(component: &'a Component<'_>, name: &str) -> Option<&'a str> {
+    component
+        .properties
+        .iter()
+        .find(|property| property.name.as_str().eq_ignore_ascii_case(name))
+        .map(|property| property.val.as_str())
 }
 
-fn lines(text: &str) -> Vec<Line> {
-    let mut result: Vec<Line> = Vec::new();
-    let mut offset = 0;
-    for physical in text.split_inclusive('\n') {
-        let content = physical.trim_end_matches(['\r', '\n']);
-        if content.starts_with([' ', '\t'])
-            && let Some(previous) = result.last_mut()
-        {
-            previous.text.push_str(&content[1..]);
-            previous.raw.end += physical.len();
-        } else {
-            result.push(Line {
-                raw: offset..offset + physical.len(),
-                text: content.to_string(),
-            });
-        }
-        offset += physical.len();
-    }
-    result
-}
-
-fn property(line: &str) -> Option<(&str, &str)> {
-    let mut quoted = false;
-    for (offset, character) in line.char_indices() {
-        if character == '"' {
-            quoted = !quoted;
-        } else if character == ':' && !quoted {
-            let name = line[..offset].split(';').next()?;
-            return Some((name, &line[offset + 1..]));
-        }
-    }
-    None
-}
-
-fn unescape(value: &str) -> String {
-    let mut result = String::new();
-    let mut characters = value.chars();
-    while let Some(character) = characters.next() {
-        if character == '\\' {
-            match characters.next() {
-                Some('n' | 'N') => result.push('\n'),
-                Some(character) => result.push(character),
-                None => result.push('\\'),
-            }
-        } else {
-            result.push(character);
-        }
-    }
-    result
-}
-
-fn escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace(';', "\\;")
-        .replace(',', "\\,")
-        .replace('\n', "\\n")
-}
-
-fn fold(line: &str, newline: &str) -> String {
-    let mut output = String::new();
-    let mut column = 0;
-    for character in line.chars() {
-        if column + character.len_utf8() > 75 {
-            output.push_str(newline);
-            output.push(' ');
-            column = 1;
-        }
-        output.push(character);
-        column += character.len_utf8();
-    }
-    output.push_str(newline);
-    output
+fn link_value(property: &Property<'_>) -> Result<String> {
+    // The application defines this X-property as TEXT; the generic parser
+    // needs that type supplied when the property does not declare VALUE.
+    let text = if let Some(parameter) = property
+        .params
+        .iter()
+        .find(|parameter| parameter.key.as_str().eq_ignore_ascii_case("VALUE"))
+    {
+        ensure!(
+            parameter
+                .val
+                .as_ref()
+                .is_some_and(|value| value.as_str().eq_ignore_ascii_case("TEXT")),
+            "{LINK_PROPERTY} must have a TEXT value"
+        );
+        property.val.clone()
+    } else {
+        property.val.clone().unescape_text()
+    };
+    crate::email::message_id(text.as_str())
 }
 
 impl Task {
-    pub fn read(path: &Path) -> Result<Option<Self>> {
+    /// Read all VTODOs from a calendar, preserving each independent UID.
+    pub fn read_all(path: &Path) -> Result<Vec<Self>> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading task {}", path.display()))?;
-        Self::parse(path, &text)
+        Self::parse_all(path, &text)
     }
 
-    fn parse(path: &Path, text: &str) -> Result<Option<Self>> {
-        let mut stack: Vec<String> = Vec::new();
-        let mut tasks = 0;
-        let mut uid = None;
-        let mut summary = String::new();
-        let mut active = true;
-        let mut message_ids = BTreeSet::new();
-        for line in lines(text) {
-            let Some((name, value)) = property(&line.text) else {
-                continue;
-            };
-            if name.eq_ignore_ascii_case("BEGIN") {
-                let component = value.to_ascii_uppercase();
-                if component == "VTODO" {
-                    ensure!(stack == ["VCALENDAR"], "VTODO must be inside VCALENDAR");
-                    tasks += 1;
-                    ensure!(
-                        tasks == 1,
-                        "multiple VTODO components in {}",
-                        path.display()
-                    );
-                }
-                stack.push(component);
-            } else if name.eq_ignore_ascii_case("END") {
-                ensure!(
-                    stack.pop().as_deref() == Some(value.to_ascii_uppercase().as_str()),
-                    "unbalanced iCalendar components in {}",
-                    path.display()
-                );
-            } else if stack == ["VCALENDAR", "VTODO"] {
-                match name.to_ascii_uppercase().as_str() {
-                    "UID" => {
-                        ensure!(uid.is_none(), "duplicate UID in {}", path.display());
-                        uid = Some(unescape(value));
-                    }
-                    "SUMMARY" => summary = unescape(value),
-                    "STATUS"
-                        if value.eq_ignore_ascii_case("COMPLETED")
-                            || value.eq_ignore_ascii_case("CANCELLED") =>
-                    {
-                        active = false;
-                    }
-                    LINK_PROPERTY => {
-                        message_ids.insert(crate::email::message_id(&unescape(value))?);
-                    }
-                    _ => {}
-                }
-            }
-        }
+    /// Read a file that the task frontend identifies as a single task.
+    pub fn read(path: &Path) -> Result<Option<Self>> {
+        let mut tasks = Self::read_all(path)?;
         ensure!(
-            stack.is_empty(),
-            "unclosed iCalendar component in {}",
-            path.display()
+            tasks.len() <= 1,
+            "frontend path contains multiple tasks; select one with uid:UID"
         );
-        if tasks == 0 {
-            return Ok(None);
-        }
-        let uid = uid
-            .filter(|uid| !uid.is_empty())
-            .context("VTODO has no UID")?;
-        Ok(Some(Self {
-            path: path.to_path_buf(),
-            uid,
-            summary,
-            active,
-            message_ids,
-        }))
+        Ok(tasks.pop())
+    }
+
+    /// Re-read the selected UID after acquiring locks, retaining concurrent sync updates.
+    pub fn reread(&self) -> Result<Self> {
+        Self::read_all(&self.path)?
+            .into_iter()
+            .find(|task| task.uid == self.uid)
+            .with_context(|| format!("task {} disappeared while acquiring its lock", self.uid))
+    }
+
+    fn parse_all(path: &Path, text: &str) -> Result<Vec<Self>> {
+        let normalized = unfold(&text.replace("\r\n", "\n"));
+        let calendar = read_calendar(&normalized)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("parsing {}", path.display()))?;
+        Self::from_calendar(path, &calendar)
+    }
+
+    fn from_calendar(path: &Path, calendar: &Calendar<'_>) -> Result<Vec<Self>> {
+        calendar
+            .components
+            .iter()
+            .filter(|component| component.name.as_str().eq_ignore_ascii_case("VTODO"))
+            .map(|component| {
+                let uids: Vec<_> = component
+                    .properties
+                    .iter()
+                    .filter(|property| property.name.as_str().eq_ignore_ascii_case("UID"))
+                    .collect();
+                let [uid] = uids.as_slice() else {
+                    bail!("VTODO must contain one UID in {}", path.display());
+                };
+                let uid = uid.val.to_string();
+                ensure!(!uid.is_empty(), "VTODO has no UID");
+                let message_ids = component
+                    .properties
+                    .iter()
+                    .filter(|property| property.name.as_str().eq_ignore_ascii_case(LINK_PROPERTY))
+                    .map(link_value)
+                    .collect::<Result<_>>()?;
+                Ok(Self {
+                    path: path.to_path_buf(),
+                    uid,
+                    summary: value(component, "SUMMARY").unwrap_or_default().to_owned(),
+                    active: !value(component, "STATUS").is_some_and(|status| {
+                        status.eq_ignore_ascii_case("COMPLETED")
+                            || status.eq_ignore_ascii_case("CANCELLED")
+                    }),
+                    message_ids,
+                })
+            })
+            .collect()
     }
 }
 
+/// Discover calendars without following nested symlinks and parse files in parallel.
 pub fn discover(directories: &[PathBuf]) -> Result<Vec<Task>> {
-    fn walk(directory: &Path, result: &mut Vec<Task>) -> Result<()> {
-        for entry in std::fs::read_dir(directory)
-            .with_context(|| format!("reading task directory {}", directory.display()))?
-        {
-            let entry = entry?;
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                walk(&entry.path(), result)?;
-            } else if kind.is_file()
+    let mut paths = Vec::new();
+    for directory in directories {
+        for entry in walkdir::WalkDir::new(directory).follow_links(false) {
+            let entry = entry.with_context(|| format!("reading {}", directory.display()))?;
+            if !entry.file_type().is_symlink()
+                && entry.metadata()?.is_file()
                 && entry
                     .path()
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("ics"))
-                && let Some(task) = Task::read(&entry.path())?
             {
-                result.push(task);
+                paths.push(entry.into_path());
             }
         }
-        Ok(())
     }
-    let mut tasks = Vec::new();
-    for directory in directories {
-        walk(directory, &mut tasks)?;
-    }
+    let mut tasks: Vec<_> = paths
+        .par_iter()
+        .map(|path| Task::read_all(path))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     tasks.sort_by(|left, right| left.uid.cmp(&right.uid));
     for pair in tasks.windows(2) {
+        let [left, right] = pair else { continue };
         ensure!(
-            pair[0].uid != pair[1].uid,
-            "duplicate task UID: {}",
-            pair[0].uid
+            left.uid != right.uid,
+            "ambiguous task UID (including recurrence instances): {}",
+            left.uid
         );
     }
     Ok(tasks)
 }
 
-pub fn resolve(config: &crate::config::Config, reference: &str) -> Result<Task> {
-    if let Some(uid) = reference.strip_prefix("uid:") {
-        return discover(&config.task_dirs)?
-            .into_iter()
-            .find(|task| task.uid == uid)
-            .with_context(|| format!("unknown task UID: {uid}"));
+fn read_for_edit(path: &Path) -> Result<(std::fs::File, String)> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
     }
-    ensure!(
-        !reference.is_empty()
-            && reference
-                .chars()
-                .all(|character| character.is_ascii_digit()),
-        "expected a Todoman numeric task ID or uid:UID"
-    );
-    let mut command = std::process::Command::new(&config.todo);
-    if let Some(path) = &config.todo_config {
-        command.arg("--config").arg(path);
-    }
-    let output = command.args(["path", "--", reference]).output()?;
-    ensure!(
-        output.status.success(),
-        "todo path failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let path = PathBuf::from(String::from_utf8(output.stdout)?.trim());
-    Task::read(&path)?.context("Todoman path does not contain a VTODO")
+    #[cfg(not(unix))]
+    unimplemented!("Who uses mutt, notmuch, and todoman on Windows?");
+    let file = options
+        .open(path)
+        .with_context(|| format!("opening task {}", path.display()))?;
+    let text = std::io::read_to_string(&file)?;
+    Ok((file, text))
 }
 
-/// Rewrite only link properties; preserve unrelated physical lines byte-for-byte.
+/// Edit the selected UID and let the calendar writer serialize RFC 5545 content.
+///
+/// Callers must hold the standalone and configured synchronization locks.
+/// The final content check is best-effort detection of uncoordinated changes,
+/// not an atomic compare-and-swap with unrelated writers.
 pub fn set_links(task: &Task, message_ids: &BTreeSet<String>) -> Result<()> {
+    let (source, original) = read_for_edit(&task.path)?;
+    let normalized = unfold(&original.replace("\r\n", "\n"));
+    let mut calendar = read_calendar(&normalized).map_err(anyhow::Error::msg)?;
+    let tasks = Task::from_calendar(&task.path, &calendar)?;
+    let matching: Vec<_> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, current)| current.uid == task.uid)
+        .collect();
+    let [(index, current)] = matching.as_slice() else {
+        bail!("task UID missing or ambiguous while editing");
+    };
     ensure!(
-        !std::fs::symlink_metadata(&task.path)?
-            .file_type()
-            .is_symlink(),
-        "refusing to replace a symlink task file: {}",
-        task.path.display()
-    );
-    let original = std::fs::read_to_string(&task.path)?;
-    let current = Task::parse(&task.path, &original)?.context("file no longer contains a task")?;
-    ensure!(
-        current.uid == task.uid && current.message_ids == task.message_ids,
+        current.message_ids == task.message_ids,
         "task changed while editing; retry"
     );
-    let newline = if original.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut output = String::new();
-    let mut stack = Vec::new();
-    for line in lines(&original) {
-        if let Some((name, value)) = property(&line.text) {
-            if stack == ["VCALENDAR", "VTODO"] {
-                if name.eq_ignore_ascii_case(LINK_PROPERTY) {
-                    continue;
-                }
-                if name.eq_ignore_ascii_case("END") && value.eq_ignore_ascii_case("VTODO") {
-                    for id in message_ids {
-                        let id = crate::email::message_id(id)?;
-                        output
-                            .push_str(&fold(&format!("{LINK_PROPERTY}:{}", escape(&id)), newline));
-                    }
-                }
-            }
-            if name.eq_ignore_ascii_case("BEGIN") {
-                stack.push(value.to_ascii_uppercase());
-            } else if name.eq_ignore_ascii_case("END") {
-                stack.pop();
-            }
-        }
-        output.push_str(&original[line.raw]);
-    }
-    if output == original {
+    if &current.message_ids == message_ids {
         return Ok(());
     }
+    let component = calendar
+        .components
+        .iter_mut()
+        .filter(|component| component.name.as_str().eq_ignore_ascii_case("VTODO"))
+        .nth(*index)
+        .context("selected VTODO disappeared")?;
+    component
+        .properties
+        .retain(|property| !property.name.as_str().eq_ignore_ascii_case(LINK_PROPERTY));
+    for id in message_ids {
+        let id = crate::email::message_id(id)?;
+        component.properties.push(
+            icalendar::Property::new(LINK_PROPERTY, id)
+                .add_parameter("VALUE", "TEXT")
+                .done()
+                .into(),
+        );
+    }
+    let output = calendar.to_string();
     let parent = task.path.parent().context("task has no parent directory")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     temporary
         .as_file()
-        .set_permissions(std::fs::metadata(&task.path)?.permissions())?;
+        .set_permissions(source.metadata()?.permissions())?;
     temporary.write_all(output.as_bytes())?;
     temporary.as_file().sync_all()?;
-    if std::fs::read_to_string(&task.path)? != original {
+    if read_for_edit(&task.path)?.1 != original {
         bail!("task changed while editing; retry");
     }
     temporary.persist(&task.path)?;
+    #[cfg(unix)]
     std::fs::File::open(parent)?.sync_all()?;
     Ok(())
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "Fixture operations must succeed")]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "Test fixtures have known dimensions"
+)]
+#[expect(clippy::panic, reason = "Unexpected error variants must fail the test")]
+#[expect(
+    clippy::non_ascii_literal,
+    reason = "Unicode fixtures exercise calendar folding"
+)]
 mod tests {
     use super::*;
 
-    const ORIGINAL: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:task-1\r\nSUMMARY:Deploy\\, safely\r\nDESCRIPTION:Keep this\r\n folded line\r\nX-OTHER:a\r\nX-OTHER:b\r\nX-TASK-MAIL-MESSAGE-ID:first@example.org\r\nX-TASK-MAIL-MESSAGE-ID:second@example.org\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alarm\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    const ORIGINAL: &str = concat!(
+        "BEGIN:VCALENDAR\r\n",
+        "VERSION:2.0\r\n",
+        "BEGIN:VTODO\r\n",
+        "UID:task-1\r\n",
+        "SUMMARY:Deploy\\, safely\r\n",
+        "DESCRIPTION:Keep this\r\n",
+        " folded line\r\n",
+        "X-OTHER:a\r\n",
+        "X-OTHER:b\r\n",
+        "X-TASK-MAIL-MESSAGE-ID:first@example.org\r\n",
+        "X-TASK-MAIL-MESSAGE-ID:second@example.org\r\n",
+        "BEGIN:VALARM\r\n",
+        "ACTION:DISPLAY\r\n",
+        "DESCRIPTION:Alarm\r\n",
+        "END:VALARM\r\n",
+        "END:VTODO\r\n",
+        "END:VCALENDAR\r\n",
+    );
+
+    const OTHER: &str = concat!(
+        "BEGIN:VTODO\r\n",
+        "UID:other\r\n",
+        "X-OTHER:untouched\r\n",
+        "END:VTODO\r\n",
+    );
+
+    #[cfg(unix)]
+    #[test]
+    fn unchanged_links_do_not_write_or_replace_the_task() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let dir = crate::test_dir();
+        let path = dir.path().join("task.ics");
+        for original in [
+            ORIGINAL.to_owned(),
+            ORIGINAL
+                .lines()
+                .filter(|line| !line.starts_with(LINK_PROPERTY))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ] {
+            std::fs::write(&path, &original).unwrap();
+            std::fs::File::open(&path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(
+                    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(123_456_789),
+                ))
+                .unwrap();
+            let task = Task::read(&path).unwrap().unwrap();
+            let before = std::fs::metadata(&path).unwrap();
+            let directory_before = std::fs::metadata(dir.path()).unwrap().modified().unwrap();
+            set_links(&task, &task.message_ids).unwrap();
+            let after = std::fs::metadata(&path).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+            assert_eq!(after.ino(), before.ino());
+            assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+            assert_eq!(
+                std::fs::metadata(dir.path()).unwrap().modified().unwrap(),
+                directory_before
+            );
+        }
+    }
 
     #[test]
-    fn preserves_repeated_unknown_properties_and_folded_descriptions() {
+    fn preserves_repeated_unknown_properties_and_description_values() {
         let dir = crate::test_dir();
         let path = dir.path().join("task.ics");
         std::fs::write(&path, ORIGINAL).unwrap();
         let task = Task::read(&path).unwrap().unwrap();
         assert_eq!(task.summary, "Deploy, safely");
-        assert_eq!(task.message_ids.len(), 2);
         let ids = BTreeSet::from(["new@example.org".into()]);
         set_links(&task, &ids).unwrap();
+        let before_text = unfold(&ORIGINAL.replace("\r\n", "\n"));
         let edited = std::fs::read_to_string(&path).unwrap();
-        let expected = ORIGINAL
-            .replace("X-TASK-MAIL-MESSAGE-ID:first@example.org\r\n", "")
-            .replace("X-TASK-MAIL-MESSAGE-ID:second@example.org\r\n", "")
-            .replace(
-                "END:VTODO",
-                "X-TASK-MAIL-MESSAGE-ID:new@example.org\r\nEND:VTODO",
-            );
-        assert_eq!(edited, expected);
+        let after_text = unfold(&edited.replace("\r\n", "\n"));
+        let mut before = read_calendar(&before_text).unwrap();
+        let mut after = read_calendar(&after_text).unwrap();
+        for calendar in [&mut before, &mut after] {
+            calendar
+                .components
+                .first_mut()
+                .unwrap()
+                .properties
+                .retain(|property| !property.name.as_str().eq_ignore_ascii_case(LINK_PROPERTY));
+        }
+        assert_eq!(before.components, after.components);
+        assert_eq!(before.properties, after.properties);
         assert_eq!(Task::read(&path).unwrap().unwrap().message_ids, ids);
+    }
+
+    #[test]
+    fn edits_only_the_selected_uid_in_a_multi_task_calendar() {
+        let dir = crate::test_dir();
+        let path = dir.path().join("tasks.ics");
+        std::fs::write(
+            &path,
+            ORIGINAL.replace("END:VCALENDAR", &format!("{OTHER}END:VCALENDAR")),
+        )
+        .unwrap();
+        let tasks = Task::read_all(&path).unwrap();
+        assert_eq!(tasks.len(), 2);
+        set_links(&tasks[0], &BTreeSet::new()).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains(OTHER));
     }
 
     #[test]
@@ -344,11 +371,50 @@ mod tests {
     }
 
     #[test]
+    fn rereads_current_links_for_the_selected_uid() {
+        let dir = crate::test_dir();
+        let path = dir.path().join("task.ics");
+        std::fs::write(&path, ORIGINAL).unwrap();
+        let selected = Task::read(&path).unwrap().unwrap();
+        let updated = ORIGINAL
+            .replace("first@example.org", "synced@example.org")
+            .replace(
+                "BEGIN:VTODO\r\nUID:task-1",
+                &format!("{OTHER}BEGIN:VTODO\r\nUID:task-1"),
+            );
+        std::fs::write(&path, updated).unwrap();
+        let current = selected.reread().unwrap();
+        assert_eq!(current.uid, "task-1");
+        assert_eq!(
+            current.message_ids,
+            BTreeSet::from(["synced@example.org".into(), "second@example.org".into()])
+        );
+        std::fs::write(&path, ORIGINAL.replace("UID:task-1", "UID:replacement")).unwrap();
+        assert_eq!(
+            selected.reread().unwrap_err().to_string(),
+            "task task-1 disappeared while acquiring its lock"
+        );
+    }
+
+    #[test]
     fn marks_completed_and_cancelled_tasks_inactive() {
         for status in ["COMPLETED", "CANCELLED"] {
             let text = ORIGINAL.replace("UID:", &format!("STATUS:{status}\r\nUID:"));
-            assert!(!Task::parse(Path::new("a"), &text).unwrap().unwrap().active);
+            assert!(!Task::parse_all(Path::new("a"), &text).unwrap()[0].active);
         }
+    }
+
+    #[test]
+    fn rejects_non_text_link_properties() {
+        let text = ORIGINAL.replace(
+            "X-TASK-MAIL-MESSAGE-ID:first@example.org",
+            "X-TASK-MAIL-MESSAGE-ID;VALUE=BINARY:first@example.org",
+        );
+        let error = Task::parse_all(Path::new("task.ics"), &text).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "X-TASK-MAIL-MESSAGE-ID must have a TEXT value"
+        );
     }
 
     #[test]
@@ -357,7 +423,12 @@ mod tests {
         let path = dir.path().join("task.ics");
         std::fs::write(&path, ORIGINAL).unwrap();
         let task = Task::read(&path).unwrap().unwrap();
-        let ids = BTreeSet::from([format!("{};,\\@example.org", "é".repeat(80))]);
+        let ids = BTreeSet::from([
+            format!("{};,\\@example.org", "é".repeat(80)),
+            r"literal\N@example.org".into(),
+            r"literal\n@example.org".into(),
+            r"literal\\n@example.org".into(),
+        ]);
         set_links(&task, &ids).unwrap();
         assert_eq!(Task::read(&path).unwrap().unwrap().message_ids, ids);
         assert!(
@@ -365,6 +436,66 @@ mod tests {
                 .unwrap()
                 .lines()
                 .all(|line| line.len() <= 75)
+        );
+    }
+
+    #[test]
+    fn canonicalizes_mixed_newlines_with_the_calendar_writer() {
+        let dir = crate::test_dir();
+        let path = dir.path().join("task.ics");
+        let original = ORIGINAL
+            .replace("\r\n", "\n")
+            .replacen("X-OTHER:a\n", "X-OTHER:a\r\n", 1);
+        std::fs::write(&path, &original).unwrap();
+        let task = Task::read(&path).unwrap().unwrap();
+        set_links(&task, &BTreeSet::from(["new@example.org".into()])).unwrap();
+        let edited = std::fs::read_to_string(path).unwrap();
+        assert!(edited.contains("X-TASK-MAIL-MESSAGE-ID;VALUE=TEXT:new@example.org\r\n"));
+        assert!(edited.contains("X-OTHER:a\r\n"));
+        assert_eq!(edited.matches('\n').count(), edited.matches("\r\n").count());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinks_without_replacing_the_link_or_target() {
+        let dir = crate::test_dir();
+        let target = dir.path().join("target.ics");
+        let link = dir.path().join("link.ics");
+        std::fs::write(&target, ORIGINAL).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let task = Task::read(&link).unwrap().unwrap();
+        let error = set_links(&task, &BTreeSet::new()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("opening task {}", link.display())
+        );
+        let Some(source) = error.root_cause().downcast_ref::<std::io::Error>() else {
+            panic!("unexpected error: {error:?}");
+        };
+        assert_eq!(source.raw_os_error(), Some(libc::ELOOP));
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(target).unwrap(), ORIGINAL);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retains_permissions_from_the_opened_task_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = crate::test_dir();
+        let path = dir.path().join("task.ics");
+        std::fs::write(&path, ORIGINAL).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let task = Task::read(&path).unwrap().unwrap();
+        set_links(&task, &BTreeSet::new()).unwrap();
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o640
         );
     }
 }

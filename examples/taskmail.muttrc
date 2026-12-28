@@ -9,4 +9,4 @@ macro index,pager ,tD '<enter-command>set my_taskmail_decode=$pipe_decode my_tas
 # Merge these settings with your existing display/index filters.
 unignore message-id:
 set display_filter = "taskmailctl display"
-set index_format = "taskmailctl index '%i'|"
+set index_format = "taskmailctl mutt-index '%i'|"

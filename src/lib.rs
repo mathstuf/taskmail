@@ -11,6 +11,7 @@ pub mod notmuch;
 pub mod state;
 pub mod storage;
 pub mod text;
+pub mod todoman;
 pub mod vtodo;
 
 #[cfg(test)]

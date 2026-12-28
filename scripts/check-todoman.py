@@ -2,6 +2,7 @@
 """Check repeated extension-property preservation using an isolated Todoman config."""
 import argparse
 import json
+import os
 import shlex
 from pathlib import Path
 import subprocess
@@ -58,6 +59,7 @@ def main():
             notmuch.chmod(0o700)
             taskmail_config = directory / "taskmail.toml"
             taskmail_config.write_text(
+                "[profiles.default]\n"
                 f"task_dirs = [{json.dumps(str(tasks))}]\n"
                 f"cache = {json.dumps(str(directory / 'annotations.sqlite3'))}\n"
                 f"state = {json.dumps(str(directory / 'state.sqlite3'))}\n"
@@ -73,7 +75,7 @@ def main():
             created = [item for item in json.loads(todo("list")) if item["summary"] == "From email"]
             assert len(created) == 1, created
             path = Path(todo("path", str(created[0]["id"])).strip())
-            assert "X-TASK-MAIL-MESSAGE-ID:created@example.org" in path.read_text()
+            assert "X-TASK-MAIL-MESSAGE-ID;VALUE=TEXT:created@example.org" in path.read_text()
             shown = subprocess.check_output([*command, "task", str(created[0]["id"])], text=True)
             assert "From email" in shown, shown
             print("Task creation/linking and navigation through real Todoman passed.")
@@ -82,7 +84,10 @@ def main():
                 "Message-ID: <created@example.org>\nFrom: other@example.org\n"
                 "Subject: From email\n\nBody\n"
             )
-            notmuch.write_text(f"#!/usr/bin/env python3\nprint({json.dumps([str(email)])!r})\n")
+            notmuch.write_text(
+                "#!/usr/bin/env python3\nimport sys\n"
+                + f"print({json.dumps([str(email)])!r} if '--format=json' in sys.argv else {str(email)!r})\n"
+            )
             mutt = directory / "mutt"
             mutt.write_text("#!/bin/sh\nprintf 'TASKMAIL-MUTT-LAUNCHED\\n'\n")
             mutt.chmod(0o700)
@@ -93,6 +98,7 @@ def main():
             ])
             repl = subprocess.run(
                 [args.todo, "--config", str(config), "repl"],
+                env=dict(os.environ, PATH=f"{directory}:" + os.environ["PATH"]),
                 input=f"!{shell_command}\n", capture_output=True, text=True, check=True,
             )
             assert "TASKMAIL-MUTT-LAUNCHED" in repl.stdout, (repl.stdout, repl.stderr)
