@@ -1,10 +1,18 @@
-task_dirs = ["/home/me/.local/share/calendars/tasks"]
-identity_file = "/home/me/.config/mutt/identities.muttrc"
-# Must match actual indexed sent mail; From alone does not prove a message was sent.
-sent_query = "folder:Sent"
+default_profile = "personal"
+
+[profiles.personal]
+task_dirs = ["~/.local/share/calendars/tasks"]
+identity_file = "~/.config/mutt/identities.muttrc"
+# Optional for other clients' drafts/imports; X-Mutt-* drafts are excluded already.
+# sent_query = "folder:Sent"
 
 # Optional overrides:
 # todo_config = "/home/me/.config/todoman/config.py"
 # notmuch_config = "/home/me/.config/notmuch/default/config"
 # cache = "/home/me/.cache/taskmail/cache.sqlite3"
 # state = "/home/me/.local/state/taskmail/state.sqlite3"
+
+# Optional: use the actual existing item-status database from vdirsyncer.
+# [[profiles.personal.vdirsyncer_locks]]
+# task_dir = "~/.local/share/calendars/tasks"
+# status_database = "~/.local/state/vdirsyncer/pair/collection.items"

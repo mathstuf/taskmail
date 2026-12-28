@@ -3,7 +3,7 @@ name = "taskmail"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0 OR MIT"
-description = "Link CalDAV tasks and email threads without slowing down Mutt"
+description = "Cross-link CalDAV tasks and email threads"
 
 [[bin]]
 name = "taskmailctl"
@@ -12,20 +12,21 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+dirs = "6"
+icalendar = "0.17"
 mailparse = "0.16"
-libc = "0.2"
+quick-xml = "0.38"
+rayon = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 tempfile = "3"
-
-dirs = "6"
-shellexpand = "3"
-quick-xml = "0.38"
-icalendar = "0.17"
-rayon = "1"
 walkdir = "2"
+shellexpand = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.release]
 strip = true
@@ -35,4 +36,41 @@ lto = "thin"
 unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
-all = "warn"
+correctness = { level = "warn", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+restriction = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -3 }
+blanket_clippy_restriction_lints = "allow"
+arbitrary_source_item_ordering = "allow"
+cargo_common_metadata = "allow"
+implicit_return = "allow"
+multiple_crate_versions = "allow"
+question_mark_used = "allow"
+significant_drop_tightening = "allow"
+std_instead_of_alloc = "allow"
+std_instead_of_core = "allow"
+# Named I/O paths and transformation bindings keep command-line adapters readable.
+absolute_paths = "allow"
+shadow_reuse = "allow"
+shadow_unrelated = "allow"
+single_call_fn = "allow"
+default_numeric_fallback = "allow"
+pattern_type_mismatch = "allow"
+impl_trait_in_params = "allow"
+single_char_lifetime_names = "allow"
+# These are application modules, not an independently versioned public SDK.
+missing_inline_in_public_items = "allow"
+missing_errors_doc = "allow"
+missing_docs_in_private_items = "allow"
+exhaustive_structs = "allow"
+exhaustive_enums = "allow"
+# Console output is part of the CLI and hook protocols.
+print_stdout = "allow"
+print_stderr = "allow"
+# Prefer statement semicolons inside unsafe blocks; its inverse is also a lint.
+semicolon_outside_block = "allow"

@@ -12,36 +12,68 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust:
-    name: Rust checks
+  fmt:
+    name: Formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt
+      - run: cargo fmt --all -- --check
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup component add clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
+  test:
+    name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Prepare Rust
-        run: rustup component add rustfmt clippy
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
       - name: Install integration tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes notmuch mutt
+          sudo apt-get install --yes notmuch notmuch-mutt mutt
           python3 -m venv "$RUNNER_TEMP/todoman"
           "$RUNNER_TEMP/todoman/bin/pip" install 'todoman[repl]==4.7.0'
+          python3 -m venv "$RUNNER_TEMP/vdirsyncer"
+          "$RUNNER_TEMP/vdirsyncer/bin/pip" install 'vdirsyncer==0.20.0'
       - run: cargo build --locked
       - run: python3 scripts/check-notmuch.py --binary target/debug/taskmailctl
-      - name: Check Todoman property preservation
+      - name: Check Todoman integration
         run: python3 scripts/check-todoman.py --todo "$RUNNER_TEMP/todoman/bin/todo" --binary target/debug/taskmailctl
-      - run: cargo build --locked --release
-      - name: Check 10k-message formatter budget
-        run: python3 scripts/benchmark.py --binary target/release/taskmailctl
-      - name: Check real Mutt interactions and bindings
-        run: python3 scripts/check-mutt.py --binary target/release/taskmailctl
+      - name: Check vdirsyncer lock interoperability
+        run: python3 scripts/check-vdirsyncer.py --python "$RUNNER_TEMP/vdirsyncer/bin/python" --binary target/debug/taskmailctl
       - name: Verify systemd user deployment units
         run: python3 scripts/check-systemd.py
+  benchmarking:
+    name: Benchmarking
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Mutt integration tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mutt notmuch-mutt
+      - run: cargo build --locked --release
+      - name: Measure repeated formatter execution
+        run: python3 scripts/benchmark.py --binary target/release/taskmailctl
+      - name: Measure Mutt interactions and exercise bindings
+        run: python3 scripts/check-mutt.py --binary target/release/taskmailctl
   workflows:
     name: Workflow security
     runs-on: ubuntu-latest

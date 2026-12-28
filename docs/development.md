@@ -1,63 +1,79 @@
 # Development
 
-Run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`,
-`cargo fmt --all -- --check`, and
-`zizmor --offline --pedantic --no-ignores --strict-collection .github/workflows`.
-CI enforces these checks. No CI step needs repository write permissions.
+Use `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`,
+and `cargo fmt --all -- --check`.
 
-`python3 scripts/check-systemd.py` checks deployment unit contracts and invokes
-`systemd-analyze verify` offline against an isolated user-unit search path. It
-does not contact the running user manager, install units, or send notifications.
-CI runs it too. Live user-manager activation and desktop-session lifecycle
-behavior remain deployment checks.
+The Clippy groups follow the webhook-router policy, including pedantic,
+restriction, nursery, and Cargo checks. Only allowances that produce findings in
+this project are retained. Application-specific exceptions cover console
+protocols, non-SDK module APIs, qualified I/O paths, and transformation bindings;
+test-module lint expectations cover only fixture operations that need them,
+one lint per attribute. Unsafe POSIX regex calls retain explicit safety
+justifications.
 
-## Interactive performance contract
+## Calendar editing
 
-Target at most **200 ms additional latency per interaction** relative to plain
-Mutt, on a 10,000-message Maildir. Measure opening a mailbox, scrolling, filtering,
-and displaying messages, including cold and warm cache cases.
+Use the generic `icalendar` parse tree for edits so repeated properties and
+unknown components survive serialization. The crate's writer owns CRLF and
+folding; taskmail does not preserve original physical formatting. Round-trip
+tests cover escaped literal backslashes, UTF-8 folding with the property name
+included in the line-length limit, duplicate properties, alarms, and sibling
+VTODOs.
 
-Mutt-facing lookups must not scan calendars, invoke notmuch, or rebuild caches.
-Annotation failures must leave the message usable. Benchmark the subprocess
-cost across a whole screen as well as the lookup itself. A daemon is an option,
-not an assumption that IPC makes per-row process startup free.
+If the requested links already match the current task, return before serializing
+or creating a temporary file. A no-op must preserve bytes, inode, and modification
+time; property reordering and formatting changes are acceptable only on updates.
 
-The first release-build measurement (2026-12-26) used 10,000 cached message
-associations and 50 new formatter processes per screen: first screen 71 ms,
-warm median 60 ms, warm p95 83 ms. This supports starting with direct indexed
-SQLite reads, not a daemon. These are subprocess-only numbers on the development
-machine, not a cold-filesystem or end-to-end Mutt result.
+Atomic replacement prevents partial files, but not concurrent lost updates.
+Editors must hold the standalone and configured synchronization locks. The
+optimistic content check is only best-effort detection of uncoordinated writes.
 
-An end-to-end warm-filesystem run on the same machine measured added p95
-latency of 23 ms opening, 155 ms page scrolling, 168 ms limiting, and 9 ms
-displaying a message. Missing/corrupt/locked cache cases stayed below 166 ms.
-These are machine-specific acceptance measurements, not a performance promise
-for arbitrary storage or terminal sizes. CI repeats the budget check.
+## Interactive performance
 
-## Documentation and verification gaps
+The guidepost is no noticeable day-to-day lag compared with ordinary Mutt.
+Some integrations cannot batch their lookups and instead execute a process for
+each displayed row. Repeated process execution and lookup must therefore stay
+cheap, including missing/corrupt/locked-cache cases. A daemon is not required
+provided this remains the baseline; add one or redesign the interface when it
+does not.
 
-- OS-cold-filesystem Mutt measurements (do not drop system caches to obtain
-  them). Existing PTY tests use generated files on a warm filesystem.
-- CalDAV server round-trip preservation of repeated unknown properties. An
-  isolated Todoman 4.7.0 edit preserves them; the actual server is unavailable.
-- Full desktop notification rendering under the user's notification server
-  (automated tests replace `notify-send`, and cannot observe desktop policy).
+Mutt-facing lookups must not scan calendars, invoke notmuch, or rebuild state.
+Display filters buffer headers, not bodies. Annotation failures should preserve
+the original view; configuration errors must still be visible for diagnosis.
 
-Todoman 4.7.0's porcelain priority parser rejects the omitted priority's empty
-default. This is not a Click-version issue. New tasks are therefore created
-through normal `todo new`, preserving configured defaults, and identified by
-the new VTODO UID in the configured directories. Multiple concurrent creations
-are rejected as ambiguous rather than guessing.
+Header sections are limited to 64 KiB as a defensive resource bound, not an RFC
+limit. This leaves room for routing, DKIM/ARC, and reply-ancestry headers without
+buffering arbitrarily large input. Legitimate exceptional headers can exceed
+it: indexing reports and skips them, piped link commands report an error, and
+the display filter passes the complete message through unchanged before
+reporting the error.
 
-`scripts/check-mutt.py` drives real Mutt on a generated 10k-message Maildir in a
-54x120 pseudo-terminal. It compares plain/annotated opening, page scrolling,
-limiting, and display; checks missing/corrupt/locked caches; tests a hostile
-Message-ID against shell evaluation; and uses the actual link/unlink macros and
-their `/dev/tty` prompts. The budget is checked against added latency, not total
-Mutt time. A screen lock test originally exceeded 500 ms with a 5 ms SQLite busy
-timeout; read-side lock waits are now disabled entirely.
+```sh
+cargo build --release --locked
+python3 scripts/benchmark.py --binary target/release/taskmailctl
+python3 scripts/check-mutt.py --binary target/release/taskmailctl
+```
 
-Navigation is checked through real Mutt with a notification reference and
-message-ID focusing. The Todoman check exercises a REPL shell escape through the
-helper with a replacement Mutt executable; together these cover terminal
-handoff without opening the user's mailbox.
+Benchmarks report baseline and annotated measurements, rather than imposing a
+machine-specific CI timing threshold. Pass `--budget-ms` for an explicit local
+acceptance experiment. Keep measurement results in local notes, not source docs.
+
+## Integration checks
+
+- `scripts/check-notmuch.py` uses a disposable real index and a replacement
+  viewer/notification sender to capture arguments and deliveries without
+  opening the user's terminal or desktop.
+- `scripts/check-todoman.py` checks repeated property preservation, normal
+  frontend edits, new-task output, and REPL handoff using isolated configuration.
+- `scripts/check-mutt.py` drives real Mutt, including display filters, bindings,
+  invalid picker input, literal message-ID handling, and read-only navigation.
+- `scripts/check-systemd.py` checks packaged deployment files offline with
+  dependency stubs. It never contacts a running user manager or installs units.
+- `scripts/check-vdirsyncer.py` uses real vdirsyncer collection transactions in
+  separate processes to check mutual exclusion without changing status records.
+
+## Outstanding deployment checks
+
+- OS-cold-filesystem behavior without dropping system caches.
+- CalDAV-provider round trips for repeated unknown properties.
+- Actual desktop notification rendering and desktop-session unit lifecycle.
