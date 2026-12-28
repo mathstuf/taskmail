@@ -7,6 +7,8 @@ The units in [`contrib/systemd/user`](../contrib/systemd/user) provide:
 | `taskmail-notify.service` | Run `taskmailctl notify`, which also refreshes annotations. |
 | `taskmail-refresh.service` | Refresh annotations and baseline newly linked threads after calendar sync, without sending notifications. |
 | `taskmail-notify.timer` | Optional fallback: check one minute after activation, then two minutes after each notification check finishes. |
+| `taskmail-notify@.service` / `taskmail-refresh@.service` | The same operations for a named configuration profile. |
+| `taskmail-notify@.timer` | Independent notification scheduling for a named profile. |
 
 These are **user** units, not root services. They do not synchronize mail or
 calendars, run `notmuch new`, or implement a daemon. Keep your existing
@@ -19,12 +21,10 @@ and `sent_query`, and test `taskmailctl notify --dry-run` in your desktop sessio
 Then, from the project directory:
 
 ```sh
-install -Dm644 contrib/systemd/user/taskmail-notify.service \
-    "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/taskmail-notify.service"
-install -Dm644 contrib/systemd/user/taskmail-refresh.service \
-    "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/taskmail-refresh.service"
-install -Dm644 contrib/systemd/user/taskmail-notify.timer \
-    "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/taskmail-notify.timer"
+for unit in contrib/systemd/user/*; do
+    install -Dm644 "$unit" \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/${unit##*/}"
+done
 systemctl --user daemon-reload
 systemctl --user start taskmail-notify.service
 ```
@@ -37,6 +37,17 @@ checks:
 systemctl --user enable --now taskmail-notify.timer
 systemctl --user list-timers taskmail-notify.timer
 ```
+
+For multiple profiles, enable named instances instead of the default-profile timer:
+
+```sh
+systemctl --user enable --now taskmail-notify@personal.timer taskmail-notify@work.timer
+systemctl --user start taskmail-refresh@work.service
+```
+
+Use matching instances in synchronization hooks. The instance explicitly passes
+`--profile`, so an environment-file default cannot accidentally select a
+different profile.
 
 The timer is attached to `graphical-session.target` and stops with that target.
 It is intended for desktop sessions, not headless lingering. If your window
@@ -61,6 +72,7 @@ For custom locations, create `%E/taskmail/environment`, for example:
 
 ```ini
 TASKMAIL_CONFIG=/home/me/config/taskmail.toml
+TASKMAIL_PROFILE=personal
 PATH=/home/me/tools/bin:/home/me/.local/bin:/usr/local/bin:/usr/bin:/bin
 ```
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify shipped user units offline, without contacting the user's service manager."""
+"""Lint deployment contracts and parse units without installing or activating them."""
 
 import configparser
 import os
@@ -21,6 +21,8 @@ def main():
     for name, command in (
         ("taskmail-notify", "notify"),
         ("taskmail-refresh", "refresh"),
+        ("taskmail-notify@", "--profile %i notify"),
+        ("taskmail-refresh@", "--profile %i refresh"),
     ):
         unit = read_unit(units / f"{name}.service")
         service = unit["Service"]
@@ -52,7 +54,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=root) as temporary:
         directory = Path(temporary)
         for source in units.iterdir():
-            (directory / source.name).write_bytes(source.read_bytes())
+            # Instantiate templates without relying on newer verifier flags.
+            (directory / source.name.replace("@.", "@work.")).write_bytes(source.read_bytes())
         # Only dependency stubs are needed for offline parsing; never load the
         # current user's actual units, run generators, or connect to their bus.
         for target in ("basic", "shutdown", "graphical-session", "timers"):
@@ -69,7 +72,7 @@ def main():
             [
                 "systemd-analyze", "--user", "--generators=no", "--man=no",
                 "--recursive-errors=yes", "verify",
-                *(str(directory / path.name) for path in sorted(units.iterdir())),
+                *(str(directory / path.name.replace("@.", "@work.")) for path in sorted(units.iterdir())),
             ],
             env=environment,
             check=True,

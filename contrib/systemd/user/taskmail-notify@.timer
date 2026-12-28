@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodically check task email for profile %i
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=15s
+Unit=taskmail-notify@%i.service
+
+[Install]
+WantedBy=graphical-session.target
