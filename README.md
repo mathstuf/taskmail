@@ -14,7 +14,7 @@ adapters, not interchangeable backends that taskmail already implements.
 
 ```sh
 cargo install --path . --locked
-taskmailctl --help
+taskmail --help
 ```
 
 Use a current stable Rust toolchain and Unix with the required external tools.
@@ -42,13 +42,13 @@ Unknown settings are accepted to permit staged configuration upgrades.
 ## Use
 
 ```sh
-taskmailctl --profile personal tasks
-taskmailctl link 42 < message.eml
-taskmailctl link --new --summary 'Follow up' < message.eml
-taskmailctl unlink 42 --thread < message.eml
-taskmailctl open 42
-taskmailctl task n-a14f7c20 --edit
-taskmailctl notify
+taskmail --profile personal tasks
+taskmail link 42 < message.eml
+taskmail link --new --summary 'Follow up' < message.eml
+taskmail unlink 42 --thread < message.eml
+taskmail open 42
+taskmail task n-a14f7c20 --edit
+taskmail notify
 ```
 
 Generic selectors use `uid:the-vtodo-uid`; numeric IDs are supplied by Todoman.

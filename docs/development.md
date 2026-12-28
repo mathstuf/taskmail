@@ -50,8 +50,8 @@ reporting the error.
 
 ```sh
 cargo build --release --locked
-python3 scripts/benchmark.py --binary target/release/taskmailctl
-python3 scripts/check-mutt.py --binary target/release/taskmailctl
+python3 scripts/benchmark.py --binary target/release/taskmail
+python3 scripts/check-mutt.py --binary target/release/taskmail
 ```
 
 Benchmarks report baseline and annotated measurements, rather than imposing a

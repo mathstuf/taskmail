@@ -6,7 +6,7 @@ license = "Apache-2.0 OR MIT"
 description = "Cross-link CalDAV tasks and email threads"
 
 [[bin]]
-name = "taskmailctl"
+name = "taskmail"
 path = "src/main.rs"
 
 [dependencies]

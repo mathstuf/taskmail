@@ -62,7 +62,7 @@ Paths support `~` and configuration-relative values like other settings.
   released before annotation refresh and notification bookkeeping.
 - Noninteractive task creation temporarily locks all configured collections
   because the frontend's destination path is not yet known.
-- `taskmailctl task ... --edit` holds the mapped lock while the editor is open.
+- `taskmail task ... --edit` holds the mapped lock while the editor is open.
   This can make vdirsyncer hit its own SQLite busy timeout; retry that sync after
   editing. Direct Todoman invocations do not participate automatically.
 - Display/index queries never acquire these locks.

@@ -50,11 +50,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/vdirsyncer"
           "$RUNNER_TEMP/vdirsyncer/bin/pip" install 'vdirsyncer==0.20.0'
       - run: cargo build --locked
-      - run: python3 scripts/check-notmuch.py --binary target/debug/taskmailctl
+      - run: python3 scripts/check-notmuch.py --binary target/debug/taskmail
       - name: Check Todoman integration
-        run: python3 scripts/check-todoman.py --todo "$RUNNER_TEMP/todoman/bin/todo" --binary target/debug/taskmailctl
+        run: python3 scripts/check-todoman.py --todo "$RUNNER_TEMP/todoman/bin/todo" --binary target/debug/taskmail
       - name: Check vdirsyncer lock interoperability
-        run: python3 scripts/check-vdirsyncer.py --python "$RUNNER_TEMP/vdirsyncer/bin/python" --binary target/debug/taskmailctl
+        run: python3 scripts/check-vdirsyncer.py --python "$RUNNER_TEMP/vdirsyncer/bin/python" --binary target/debug/taskmail
       - name: Verify systemd user deployment units
         run: python3 scripts/check-systemd.py
   benchmarking:
@@ -71,9 +71,9 @@ jobs:
           sudo apt-get install --yes mutt notmuch-mutt
       - run: cargo build --locked --release
       - name: Measure repeated formatter execution
-        run: python3 scripts/benchmark.py --binary target/release/taskmailctl
+        run: python3 scripts/benchmark.py --binary target/release/taskmail
       - name: Measure Mutt interactions and exercise bindings
-        run: python3 scripts/check-mutt.py --binary target/release/taskmailctl
+        run: python3 scripts/check-mutt.py --binary target/release/taskmail
   workflows:
     name: Workflow security
     runs-on: ubuntu-latest

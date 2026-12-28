@@ -6,8 +6,8 @@ Adapt [`examples/taskmail.muttrc`](../examples/taskmail.muttrc):
 
 ```muttrc
 unignore message-id:
-set display_filter = "taskmailctl display"
-set index_format = "taskmailctl mutt-index '%i'|"
+set display_filter = "taskmail display"
+set index_format = "taskmail mutt-index '%i'|"
 ```
 
 `mutt-index` is a Mutt format-string adapter, not a generic index operation.
@@ -61,18 +61,18 @@ With Todoman's `repl` extra:
 
 ```text
 $ todo repl
-> !taskmailctl --profile work open 42
-> !taskmailctl --profile work task n-a14f7c20 --edit
+> !taskmail --profile work open 42
+> !taskmail --profile work task n-a14f7c20 --edit
 ```
 
 Mutt takes over the terminal and returns to the REPL on exit. The task command
 resolves the current frontend ID rather than trusting one from an older cache.
-Editing through `taskmailctl task --edit` refreshes annotations afterward.
-When editing directly in Todoman, run `taskmailctl refresh` after saving.
+Editing through `taskmail task --edit` refreshes annotations afterward.
+When editing directly in Todoman, run `taskmail refresh` after saving.
 
 ## Desktop notifications and synchronization hooks
 
-Run `taskmailctl --profile work notify` after indexing and any tagging used by
+Run `taskmail --profile work notify` after indexing and any tagging used by
 your configuration. Integrate it into your synchronizer's existing notmuch
 `post-new` hook; preserve other hook operations. Each profile is checked
 separately. The environment must include the desktop user's D-Bus session.

@@ -76,7 +76,7 @@ pub fn messages(config: &Config, query: &str) -> Result<Vec<Message>> {
                     }
                 }
             }
-            Err(error) => eprintln!("taskmailctl: skipping {}: {error:#}", path.display()),
+            Err(error) => eprintln!("taskmail: skipping {}: {error:#}", path.display()),
         }
     }
     Ok(messages.into_values().collect())

@@ -27,7 +27,7 @@ def main():
         unit = read_unit(units / f"{name}.service")
         service = unit["Service"]
         assert service["Type"] == "oneshot", name
-        assert service["ExecStart"] == f"/usr/bin/env taskmailctl {command}", name
+        assert service["ExecStart"] == f"/usr/bin/env taskmail {command}", name
         assert service["EnvironmentFile"] == "-%E/taskmail/environment", name
         assert service["UMask"] == "0077", name
         assert service["NoNewPrivileges"] == "yes", name
