@@ -37,7 +37,7 @@ identity_file = "~/.config/mutt/work-identities.muttrc"
 
 `--profile` takes precedence over `TASKMAIL_PROFILE`, which takes precedence over
 `default_profile` (or `default` if the setting is omitted). Run
-`taskmailctl --profile work config` to inspect effective settings.
+`taskmail --profile work config` to inspect effective settings.
 
 Each profile supports:
 

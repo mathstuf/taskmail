@@ -147,7 +147,7 @@ impl Drop for Locks {
     fn drop(&mut self) {
         for connection in &self.connections {
             if let Err(error) = connection.execute_batch("ROLLBACK") {
-                eprintln!("taskmailctl: releasing vdirsyncer status lock: {error}");
+                eprintln!("taskmail: releasing vdirsyncer status lock: {error}");
             }
         }
     }

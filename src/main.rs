@@ -219,7 +219,7 @@ fn refresh(config: &config::Config, json: bool) -> Result<()> {
 
 fn main() {
     if let Err(error) = run(Cli::parse()) {
-        eprintln!("taskmailctl: {error:#}");
+        eprintln!("taskmail: {error:#}");
         std::process::exit(1);
     }
 }

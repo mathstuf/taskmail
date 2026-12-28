@@ -29,7 +29,7 @@ direct Todoman invocations, do not share that lock. Optional
 Without cooperating locks, the optimistic file check cannot completely exclude
 competing writes: it is not atomic compare-and-swap. Symlink rejection is done
 when opening the file, and permissions come from that same open descriptor.
-A later `taskmailctl refresh` picks up Todoman edits and
+A later `taskmail refresh` picks up Todoman edits and
 calendar changes. File symlinks are not replaced; nested directory symlinks are
 not traversed.
 

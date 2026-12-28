@@ -4,7 +4,7 @@ The units in [`contrib/systemd/user`](../contrib/systemd/user) provide:
 
 | Unit | Purpose |
 | --- | --- |
-| `taskmail-notify.service` | Run `taskmailctl notify`, which also refreshes annotations. |
+| `taskmail-notify.service` | Run `taskmail notify`, which also refreshes annotations. |
 | `taskmail-refresh.service` | Refresh annotations and baseline newly linked threads after calendar sync, without sending notifications. |
 | `taskmail-notify.timer` | Optional fallback: check one minute after activation, then two minutes after each notification check finishes. |
 | `taskmail-notify@.service` / `taskmail-refresh@.service` | The same operations for a named configuration profile. |
@@ -16,8 +16,8 @@ OfflineIMAP, notmuch, and vdirsyncer arrangements.
 
 ## Install
 
-First install `taskmailctl`, configure task directories, shared Mutt identities,
-and `sent_query`, and test `taskmailctl notify --dry-run` in your desktop session.
+First install `taskmail`, configure task directories, shared Mutt identities,
+and `sent_query`, and test `taskmail notify --dry-run` in your desktop session.
 Then, from the project directory:
 
 ```sh
@@ -58,7 +58,7 @@ the next check discovers unacknowledged mail from taskmail's durable state.
 
 ## Executable and configuration paths
 
-The services use `/usr/bin/env` to find `taskmailctl`, with an explicit `PATH`
+The services use `/usr/bin/env` to find `taskmail`, with an explicit `PATH`
 containing `~/.local/bin`, `~/.cargo/bin`, `/usr/local/bin`, `/usr/bin`, and
 `/bin`. This also applies to subprocesses such as notmuch and `notify-send`.
 They do not source shell startup files.
@@ -118,7 +118,7 @@ systemctl --user start taskmail-notify.service
 
 This waits for the check and reports failures to the hook. With `--no-block`,
 it only requests activation; inspect the journal for subsequent failures.
-Choose either the existing direct `taskmailctl notify` call or the systemd
+Choose either the existing direct `taskmail notify` call or the systemd
 activation, not both.
 
 **Systemd coalesces starts while a oneshot is running.** A second synchronization

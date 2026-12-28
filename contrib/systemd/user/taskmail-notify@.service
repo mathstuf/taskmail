@@ -7,7 +7,7 @@ Type=oneshot
 Environment="PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
 Environment="TASKMAIL_CONFIG=%E/taskmail/config.toml"
 EnvironmentFile=-%E/taskmail/environment
-ExecStart=/usr/bin/env taskmailctl --profile %i notify
+ExecStart=/usr/bin/env taskmail --profile %i notify
 UMask=0077
 NoNewPrivileges=yes
 TimeoutStartSec=5min
