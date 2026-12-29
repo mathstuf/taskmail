@@ -3,6 +3,28 @@
 Use `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`,
 and `cargo fmt --all -- --check`.
 
+## Releases
+
+Push a tag matching `vX.Y.Z` (for example, `git push origin v0.1.0`) to
+create a GitHub release. Branch pushes and pull requests run CI without
+publishing releases; prerelease tags are not published.
+`taiki-e/upload-rust-binary-action` builds and packages each architecture in
+parallel with `dry-run` enabled, passing the archives and checksums as workflow
+artifacts. After all CI checks and both builds pass, a single publishing job
+verifies the checksums, creates the release with
+`taiki-e/create-gh-release-action`, and uploads both architectures together.
+
+CI builds natively on Ubuntu 24.04 for `x86_64-unknown-linux-gnu` and
+`aarch64-unknown-linux-gnu`, using `cargo build --locked --release`. Each
+`taskmail-vX.Y.Z-TARGET.tar.gz` contains the binary, README, and licenses,
+with checksums in `taskmail-vX.Y.Z-TARGET.sha256`. The binaries require Linux with
+glibc 2.39 or newer; external integration tools must still be installed
+separately. Failed builds do not create a release. Rerunning the publishing job
+recreates the release, removing existing assets and release notes before
+uploading both architectures again.
+
+## Lint policy
+
 The Clippy groups follow the webhook-router policy, including pedantic,
 restriction, nursery, and Cargo checks. Only allowances that produce findings in
 this project are retained. Application-specific exceptions cover console
