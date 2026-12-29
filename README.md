@@ -12,6 +12,10 @@ adapters, not interchangeable backends that taskmail already implements.
 
 ## Install and configure
 
+Tagged GitHub releases provide Linux x86_64 and aarch64 binary tarballs
+(glibc 2.39 or newer required), with SHA-256 checksums. Extract the matching
+archive and put `taskmail` on your `PATH`, or build from source:
+
 ```sh
 cargo install --path . --locked
 taskmail --help
